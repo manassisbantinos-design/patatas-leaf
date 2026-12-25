@@ -32,3 +32,20 @@ to CSV, keeps per-run logs. Heap (jcmd) and TPS (console `tps`)
 capture are best-effort placeholders marked TODO-VERIFY in the
 script — verify formats on the first real Patatas Leaf jar before
 quoting numbers. `--dry-run` prints the plan. No run yet: no jar.
+
+## VM runner (2026-12-25)
+`scripts/benchmark-vm.sh [--runs N] [--idle-seconds 30] [--heap 700M]`
+— VM-only: copies the already-booted `~/workspace/patatas-leaf-test`
+(cache/libraries/world present; fresh dirs fail here, Java HTTPS is
+blocked) to temp per run, samples process-tree RSS every 1 s, records
+boot s / peak RSS / idle RSS / TPS to `benchmark-vm-results.csv`.
+`EXTRA_JAVA_FLAGS="-Dpatatas.ferrite-fastmap=true"` for flag-on runs.
+First verified run 2026-12-25 (x86_64 VM, JDK 25, Xmx700M, existing
+world): boot 36.0 s wall (Done 32.8 s), peak RSS 688 MB, idle RSS
+686 MB after 20 s, TPS 20.0. VM numbers are not phone numbers —
+Kirin baseline above stays the claim gate.
+
+## Lithium candidates
+See LITHIUM-BENCHMARK-PLAN.md — profile-first A/B per candidate
+(fluid, collisions, tick scheduler, pathing), pass gate MSPT p95
+>=5% + exact parity, else drop. No port before hotspot proof.

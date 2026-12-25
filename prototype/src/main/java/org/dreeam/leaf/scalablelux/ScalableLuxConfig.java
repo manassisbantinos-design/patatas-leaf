@@ -15,6 +15,12 @@ public final class ScalableLuxConfig {
 
     public static void setFormatCompatVerified(boolean v) { formatCompatVerified = v; }
 
+    /** Run nibble-format self-test; verified only on pass. */
+    public static boolean verifyFormat() {
+        formatCompatVerified = LightFormatGate.verify();
+        return formatCompatVerified;
+    }
+
     /** Effective enable = config on AND light-format compat proven. */
     public static boolean effectiveEnabled(boolean configured) {
         return configured && formatCompatVerified;

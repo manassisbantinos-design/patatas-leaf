@@ -37,3 +37,10 @@ Port delta-only: 4–10+ weeks. Gain est. chunk gen/pregen
 +20–100% on 8-core phone **only if** it beats Moonrise in A/B;
 idle TPS ~0. Licence LGPL-3.0-only (verify per-module).
 Prototype here = config surface + gates only, NOT wired.
+
+## Delta prototype (2026-12-25)
+`C2meDeltaScheduler`: sections compute parallel, merge strictly in
+section order; serial vs 2/4/6/8/99 workers byte-identical +
+parity hash equal (C2meDeltaTest OK, JDK25). Task failure aborts
+whole chunk, no partial merge. Still NOT wired into Moonrise;
+gates above unchanged.

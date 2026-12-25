@@ -1,0 +1,2 @@
+timestamp,run,heap,extra_flags,boot_seconds,peak_rss_kb,idle_rss_kb,tps,log
+2026-12-25T18:09:27+00:00,1,700M,"",36.0,705196,703264,"[18:09:22 INFO]: TPS from last 5s; 1m; 5m; 15m: 20.0; 20.0; 20.0; 20.0","/tmp/patatas-leaf-vm-bench.sDZYPo/boot.log"

@@ -1,0 +1,50 @@
+name: Patatas Leaf FastMap (no publish)
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      leaf_ref:
+        description: "Leaf branch/ref to build"
+        required: true
+        default: "ver/26.1.2"
+jobs:
+  fastmap-unit-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: Compile + run FastMap unit test (no Leaf needed)
+        run: |
+          mkdir -p out
+          javac -d out $(find prototype/src -name '*.java')
+          java -cp out org.dreeam.leaf.ferrite.FastMapTest
+  leaf-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: Clone Leaf upstream (reference)
+        run: |
+          git clone --depth 1 --branch "${{ inputs.leaf_ref || 'ver/26.1.2' }}" https://github.com/Winds-Studio/Leaf.git leaf-upstream
+          git -C leaf-upstream rev-parse HEAD
+      - name: Apply patches + build paperclip jar
+        working-directory: leaf-upstream
+        run: |
+          ./gradlew applyPatches --stacktrace
+          ./gradlew createPaperclipJar --stacktrace
+      - name: Checksum
+        run: sha256sum leaf-upstream/leaf-server/build/libs/*.jar | tee leaf.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: patatas-leaf-paperclip
+          path: |
+            leaf-upstream/leaf-server/build/libs/*.jar
+            leaf.sha256

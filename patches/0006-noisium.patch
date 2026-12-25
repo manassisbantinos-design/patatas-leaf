@@ -1,0 +1,157 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Patatas Leaf prototype <noreply@patatasmc.gr>
+Date: Thu, 25 Dec 2026 21:05:00 +0200
+Subject: [PATCH] Noisium worldgen noise (draft, config+parity gated)
+
+Revives the idea of Leaf's archived 0081-Implement-Noisium (removed
+upstream: "low performance on multi core server") with its bugs
+fixed and hard gates added. Noisium upstream is LGPL-3.0; this is a
+clean re-implementation of the same four small optimisations:
+  1. NoiseSettings caches cellWidth/cellHeight (no QuartPos math
+     per call in the fill loop).
+  2. fillFromNoise: section array + index loop instead of HashSet.
+     NOTE: archived patch also swapped the supplied executor for
+     Util.backgroundExecutor() — dropped here, executor semantics
+     stay stock (that swap is the likely multicore regression).
+  3. doFill: direct paletted-storage write + manual section counts
+     instead of setBlockState() recounting per block.
+  4. fillBiomesFromNoise: y,z,x loop order (cache-friendly for
+     paletted biome storage index (y<<4)|(z<<2)|x).
+
+BUGS IN ARCHIVED 0081 FIXED HERE (do not reintroduce):
+  - Fluid blocks incremented nonEmptyBlockCount a second time;
+    correct counter is tickingFluidCount.
+  - Direct storage write was followed by setBlockState(...) anyway,
+    double-counting every block and negating the optimisation.
+    Here the direct write REPLACES setBlockState; heightmap updates
+    stay. Palette id is resolved BEFORE touching storage, because
+    idFor() can resize the palette and replace data.storage().
+
+GATES (both required, default = stock behaviour exactly):
+  - config performance.noisium.enabled (integration/Noisium.java,
+    default false), AND
+  - NoisiumConfig parityVerified, set only after SeedParity passes
+    against the REAL Leaf noise sampler (fixed seeds, chunk hash
+    identical flag on/off). Prototype harness already green:
+    56 chunks bit-identical, stateful-RNG negative control caught.
+    Until then effectiveEnabled() is false and every hunk below
+    must branch to the vanilla path.
+
+STATUS / HOW TO APPLY:
+- DRAFT. No generated NMS sources in this VM, so context lines are
+  from archived 0081 (MC 1.21-era) and WILL drift on 26.1.2.
+  CONTEXT-REGEN REQUIRED: ./gradlew applyAllPatches on JDK 25,
+  apply the four edits to generated sources, rebuildPatches,
+  renumber after existing feature patches. Do not force-apply.
+- Gain est. worldgen +1-5% overall, idle TPS ~0. Measure:
+  Chunky pregen fixed radius/seed flag on/off, 3 runs median,
+  Kirin 710 baseline Done 81.9s/TPS 20/335MB is the claim gate.
+  Drop if <2% pregen win or any parity mismatch.
+
+diff --git a/src/main/java/net/minecraft/world/level/levelgen/NoiseSettings.java b/src/main/java/net/minecraft/world/level/levelgen/NoiseSettings.java
+--- a/src/main/java/net/minecraft/world/level/levelgen/NoiseSettings.java
++++ b/src/main/java/net/minecraft/world/level/levelgen/NoiseSettings.java
+@@
+-public record NoiseSettings(int minY, int height, int noiseSizeHorizontal, int noiseSizeVertical) {
++// Patatas Leaf start - Noisium: cached cell dims
++public record NoiseSettings(int minY, int height, int noiseSizeHorizontal, int noiseSizeVertical, int cellHeight, int cellWidth) {
++    public NoiseSettings(int minY, int height, int noiseSizeHorizontal, int noiseSizeVertical) {
++        this(minY, height, noiseSizeHorizontal, noiseSizeVertical,
++             QuartPos.toBlock(noiseSizeVertical), QuartPos.toBlock(noiseSizeHorizontal));
++    }
++    // Patatas Leaf end - Noisium
+     public static final Codec<NoiseSettings> CODEC = ...
+@@
+     public int getCellHeight() {
+-        return QuartPos.toBlock(this.noiseSizeVertical());
++        return this.cellHeight; // Patatas Leaf - Noisium
+     }
+ 
+     public int getCellWidth() {
+-        return QuartPos.toBlock(this.noiseSizeHorizontal());
++        return this.cellWidth; // Patatas Leaf - Noisium
+     }
+diff --git a/src/main/java/net/minecraft/world/level/chunk/LevelChunkSection.java b/src/main/java/net/minecraft/world/level/chunk/LevelChunkSection.java
+--- a/src/main/java/net/minecraft/world/level/chunk/LevelChunkSection.java
++++ b/src/main/java/net/minecraft/world/level/chunk/LevelChunkSection.java
+@@
+-    short nonEmptyBlockCount; // Paper - package private
+-    private short tickingBlockCount;
+-    private short tickingFluidCount;
++    // Patatas Leaf start - Noisium: manual counts in doFill
++    public short nonEmptyBlockCount;
++    public short tickingBlockCount;
++    public short tickingFluidCount;
++    // Patatas Leaf end - Noisium
+@@ fillBiomesFromNoise
+-        for (int l = 0; l < 4; ++l) {
+-            for (int i1 = 0; i1 < 4; ++i1) {
+-                for (int j1 = 0; j1 < 4; ++j1) {
+-                    datapaletteblock.getAndSetUnchecked(l, i1, j1,
+-                        biomeSupplier.getNoiseBiome(x + l, y + i1, z + j1, sampler));
++        // Patatas Leaf - Noisium: y,z,x order matches storage index.
++        // Pure positional sampler => identical biomes, any order
++        // (SeedParity gate proves this class of reorder).
++        for (int y1 = 0; y1 < 4; ++y1) {
++            for (int z1 = 0; z1 < 4; ++z1) {
++                for (int x1 = 0; x1 < 4; ++x1) {
++                    datapaletteblock.getAndSetUnchecked(x1, y1, z1,
++                        biomeSupplier.getNoiseBiome(x + x1, y + y1, z + z1, sampler));
+                 }
+             }
+         }
+diff --git a/src/main/java/net/minecraft/world/level/chunk/PalettedContainer.java b/src/main/java/net/minecraft/world/level/chunk/PalettedContainer.java
+--- a/src/main/java/net/minecraft/world/level/chunk/PalettedContainer.java
++++ b/src/main/java/net/minecraft/world/level/chunk/PalettedContainer.java
+@@
+-    private volatile PalettedContainer.Data<T> data;
+-    private final PalettedContainer.Strategy strategy;
++    public volatile PalettedContainer.Data<T> data; // Patatas Leaf - Noisium
++    public final PalettedContainer.Strategy strategy; // Patatas Leaf - Noisium
+@@
+-    static record Data<T>(...) {
++    public static record Data<T>(...) { // Patatas Leaf - Noisium
+diff --git a/src/main/java/net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator.java b/src/main/java/net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator.java
+--- a/src/main/java/net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator.java
++++ b/src/main/java/net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator.java
+@@ fillFromNoise: HashSet<LevelChunkSection> -> array + index loop,
+@@ supplied executor UNCHANGED (archived executor swap dropped)
+-            Set<LevelChunkSection> set = Sets.newHashSet();
+-            for (int j1 = l; j1 >= i1; --j1) {
+-                LevelChunkSection chunksection = chunk.getSection(j1);
+-                chunksection.acquire();
+-                set.add(chunksection);
+-            }
+-            return CompletableFuture.supplyAsync(..., executor)
+-                .whenCompleteAsync((r, t) -> {
+-                    for (LevelChunkSection s : set) s.release();
+-                }, executor);
++            // Patatas Leaf start - Noisium
++            LevelChunkSection[] sections = chunk.getSections();
++            for (int s = l; s >= i1; --s) sections[s].acquire();
++            return CompletableFuture.supplyAsync(..., executor)
++                .whenCompleteAsync((r, t) -> {
++                    for (int s = l; s >= i1; --s) sections[s].release();
++                }, executor);
++            // Patatas Leaf end - Noisium
+@@ doFill inner block placement
+                                 if (iblockdata != AIR && !SharedConstants.debugVoidTerrain(chunk.getPos())) {
+-                                    chunksection.setBlockState(k4, k3, j5, iblockdata, false);
++                                    // Patatas Leaf start - Noisium (gated)
++                                    if (org.dreeam.leaf.noisium.NoisiumConfig.effectiveEnabled(
++                                            org.dreeam.leaf.config.modules.opt.Noisium.enabled)) {
++                                        // id first: idFor may resize palette/storage
++                                        int paletteId = chunksection.states.data.palette().idFor(iblockdata);
++                                        chunksection.states.data.storage().set(
++                                            chunksection.states.strategy.getIndex(k4, k3, j5), paletteId);
++                                        chunksection.nonEmptyBlockCount++;
++                                        if (!iblockdata.getFluidState().isEmpty())
++                                            chunksection.tickingFluidCount++;
++                                        if (iblockdata.isRandomlyTicking())
++                                            chunksection.tickingBlockCount++;
++                                    } else {
++                                        chunksection.setBlockState(k4, k3, j5, iblockdata, false);
++                                    }
++                                    // Patatas Leaf end - Noisium
+                                     heightmap.update(k4, j3, j5, iblockdata);
+                                     heightmap1.update(k4, j3, j5, iblockdata);

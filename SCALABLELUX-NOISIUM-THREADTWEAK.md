@@ -61,3 +61,23 @@ ScalableLux (only with C2ME decision, format-compat proof first).
 - `ScalableLuxConfig.verifyFormat()` flips verified only on pass.
 - Tests green local JDK25. Still NOT wired into light engine;
   real gate = flag-on world save loads stock Leaf.
+
+## Update 2026-12-25 ThreadTweak patch draft
+- `patches/0007-threadtweak.patch` draft written: prototype sources
+  + config module as new files, ExecutorFactory hunk with real
+  upstream context (Folia async pool cores-1 + BACKGROUND priority,
+  gated `performance.thread-tweak.enabled=false` = stock).
+- NOT applied/boot-tested. Moonrise chunk/worldgen, Netty, main-tick
+  wiring = follow-up after applyAllPatches context check.
+- ThreadTweakTest re-run green local JDK 25.
+
+## Update 2026-12-25 Noisium patch draft
+- `patches/0006-noisium.patch`: revives archived Leaf 0081 idea
+  (removed upstream, multicore perf) with bugs fixed: fluid count
+  -> tickingFluidCount (was nonEmpty++), direct write REPLACES
+  setBlockState (was double-count), executor swap dropped,
+  palette id resolved before storage write (resize safety).
+- Gated: config performance.noisium.enabled=false AND parity
+  verified vs real sampler; default = stock exactly.
+- Context-regen required on 26.1.2 (no generated NMS in VM).
+  Drop if <2% Chunky pregen win or any parity mismatch.

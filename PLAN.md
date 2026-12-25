@@ -34,3 +34,18 @@
 - Prototype (Step 1): 1–2 weeks of sessions.
 - Stable/app-ready: 3–6 weeks. Per-version rebase: days.
 - Gain: RAM only, estimate 5–15% idle heap; TPS ~unchanged.
+
+## Status 2026-12-25 (batch advance)
+- [x] FastMap + FerriteConfig hardened (builder, helpers, estimate,
+      config parse) in `prototype/`
+- [x] Tests expanded (large/overflow/round-trip/memory/config);
+      Python mirror-test green, Java compile pending CI JDK 25
+- [x] Patch draft -> `patches/0001-ferrite-fastmap.patch`
+      (new files apply-verified; NMS context regen still required)
+- [x] `scripts/benchmark-ab.sh` written (dry-run only; heap/TPS
+      capture TODO-VERIFY on first real jar)
+- [ ] JDK 25 session: applyPatches, regenerate NMS context, wire
+      config loader, createPaperclipJar, boot test world
+- [ ] Every-blockstate round-trip + world save/load identical
+- [ ] A/B benchmark flag on/off (BENCHMARK.md criteria)
+- [ ] Manassis approval: GitHub repo + push (nothing published yet)

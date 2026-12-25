@@ -23,3 +23,12 @@ Android OpenJDK 25): Done 81.9 s, TPS 20.0, idle Server RAM
   load-save round-trip), plugins load, TPS ≥ baseline −0.2,
   idle RSS lower by ≥20 MB for Ferrite claim, boot not slower.
 - Any regression → flag off, stock Leaf/Java remain selectable.
+
+## Runner script (2026-12-25)
+`scripts/benchmark-ab.sh --jar <leaf.jar> --world <world-copy>
+[--runs 3] [--idle-seconds 300]` boots flag off then on (same world
+copy each run, original untouched), records boot seconds + idle RSS
+to CSV, keeps per-run logs. Heap (jcmd) and TPS (console `tps`)
+capture are best-effort placeholders marked TODO-VERIFY in the
+script — verify formats on the first real Patatas Leaf jar before
+quoting numbers. `--dry-run` prints the plan. No run yet: no jar.

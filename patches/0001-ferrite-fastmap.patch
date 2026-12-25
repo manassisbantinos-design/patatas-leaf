@@ -1,0 +1,664 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Patatas Leaf prototype <noreply@patatasmc.gr>
+Date: Thu, 25 Dec 2026 16:39:58 +0200
+Subject: [PATCH] Ferrite FastMap blockstate neighbours (prototype)
+
+Port of the FerriteCore (MIT) FastMap idea, summary.md point 2: one
+flat array per block keyed by property-value indices instead of a
+neighbour Table per state. Config flag performance.ferrite-fastmap,
+default false = vanilla path unchanged (A/B + rollback).
+
+STATUS / HOW TO APPLY (read before applying):
+- NOT applied, NOT built, NOT boot-tested. No JDK 25 / applyPatches
+  was available when this was written; Java was mirror-tested in
+  Python only (scripts/mirror_test.py).
+- This single file mixes two paperweight roots for transport:
+  (a) leaf-server/src/main/java/org/dreeam/leaf/ferrite/*.java are
+      plain Leaf server sources: copy them into the Leaf tree as-is.
+  (b) net/minecraft/... hunks belong in a paperweight feature patch
+      (leaf-server/minecraft-patches/features/NNNN-Ferrite-FastMap.patch,
+      renumber after existing patches) and their context lines are
+      PLACEHOLDERS that will not match generated NMS sources.
+      CONTEXT-REGEN REQUIRED: run ./gradlew applyPatches on JDK 25,
+      edit the generated StateHolder/StateDefinition, then regenerate
+      this patch with the paperweight rebuild task. Do not force-apply.
+- Config wiring still needed: call
+  FerriteConfig.setFastMapEnabled(<leaf config value>) from the Leaf
+  config loader for performance.ferrite-fastmap (default false), and
+  add the key to the shipped Leaf config file. Exact class/file TBD
+  after applyPatches.
+- Verify before any claim: every-blockstate neighbour round-trip,
+  world load/save identical, A/B idle RSS/heap/TPS flag on/off
+  (scripts/benchmark-ab.sh, BENCHMARK.md).
+
+
+diff --git a/leaf-server/src/main/java/org/dreeam/leaf/ferrite/FastMap.java b/leaf-server/src/main/java/org/dreeam/leaf/ferrite/FastMap.java
+new file mode 100644
+index 0000000000..0000000000
+--- /dev/null
++++ b/leaf-server/src/main/java/org/dreeam/leaf/ferrite/FastMap.java
+@@ -0,0 +1,438 @@
++// Patatas Leaf prototype — NOT compiled in this VM (no JDK), not shipped.
++// Idea MIT-attributed to FerriteCore (summary.md point 2): one flat
++// array per block, multi-dimensional index by property-value indices,
++// instead of a neighbour Table per state. See ../../FASTMAP-PATCH-DESIGN.md
++package org.dreeam.leaf.ferrite;
++
++import java.util.Arrays;
++import java.util.Collection;
++import java.util.List;
++import java.util.Objects;
++
++/**
++ * Flat multi-dimensional map from property-value coordinates to states.
++ * Coordinate p has {@code sizes[p]} possible values (0..sizes[p]-1).
++ * Index is mixed-radix: index = sum(coord[p] * strides[p]),
++ * strides[0]=1, strides[p]=sizes[0]*...*sizes[p-1].
++ * Neighbour lookup (change one property) is pure index arithmetic:
++ * O(1), no per-state neighbour table. Memory O(states).
++ *
++ * <p>Instances are immutable after construction (input arrays are
++ * defensively copied). Build via {@link #of(Object[], int[])} when the
++ * caller already has states in index order, or via {@link Builder}
++ * when states arrive in arbitrary order (the StateDefinition case):
++ * the builder rejects duplicate slots and incomplete maps, which
++ * catches property-order / value-index mapping bugs at boot instead
++ * of silently returning wrong neighbours in game.
++ */
++public final class FastMap<S> {
++    /** JVM array-length limit headroom; also guards absurd allocations. */
++    public static final int MAX_STATES = Integer.MAX_VALUE - 8;
++
++    // Memory-estimate assumptions (64-bit JVM, compressed oops).
++    // Estimates only — measure with BENCHMARK.md, do not quote as fact.
++    private static final long OBJECT_HEADER_BYTES = 16;
++    private static final long ARRAY_HEADER_BYTES = 16;
++    private static final long REF_BYTES = 4;
++    private static final long INT_BYTES = 4;
++
++    private final S[] states;
++    private final int[] sizes;
++    private final int[] strides;
++
++    private FastMap(S[] states, int[] sizes, int[] strides) {
++        this.states = states;
++        this.sizes = sizes;
++        this.strides = strides;
++    }
++
++    /**
++     * Build from states already ordered by mixed-radix index.
++     * The array is copied; later caller mutation does not affect the map.
++     * Holes (nulls) are allowed here for A/B/dev use but fail
++     * {@link #validateNoHoles()} / {@link #validateComplete()}.
++     */
++    public static <S> FastMap<S> of(S[] statesByIndex, int[] sizes) {
++        Objects.requireNonNull(statesByIndex, "statesByIndex");
++        Objects.requireNonNull(sizes, "sizes");
++        int[] strides = stridesFor(sizes);
++        int expected = totalStates(sizes);
++        if (statesByIndex.length != expected) {
++            throw new IllegalArgumentException(
++                "states length " + statesByIndex.length + " != product(sizes) " + expected);
++        }
++        return new FastMap<>(statesByIndex.clone(), sizes.clone(), strides);
++    }
++
++    public static <S> Builder<S> builder(int[] sizes) {
++        return new Builder<>(sizes);
++    }
++
++    /** Accumulates states in any order; {@link #build()} requires completeness. */
++    public static final class Builder<S> {
++        private final int[] sizes;
++        private final int[] strides;
++        private final S[] states;
++        private final boolean[] filled;
++        private int filledCount;
++
++        @SuppressWarnings("unchecked")
++        private Builder(int[] sizes) {
++            Objects.requireNonNull(sizes, "sizes");
++            this.sizes = sizes.clone();
++            this.strides = stridesFor(this.sizes);
++            int total = totalStates(this.sizes);
++            this.states = (S[]) new Object[total];
++            this.filled = new boolean[total];
++        }
++
++        public Builder<S> put(int index, S state) {
++            Objects.requireNonNull(state, "state");
++            if (index < 0 || index >= states.length) {
++                throw new IndexOutOfBoundsException(
++                    "index " + index + " states " + states.length);
++            }
++            if (filled[index]) {
++                throw new IllegalStateException(
++                    "duplicate state for index " + index
++                        + " coords " + Arrays.toString(coordsOf(index, sizes, strides)));
++            }
++            filled[index] = true;
++            states[index] = state;
++            filledCount++;
++            return this;
++        }
++
++        public Builder<S> put(int[] coords, S state) {
++            return put(indexOf(coords, sizes), state);
++        }
++
++        public int size() { return states.length; }
++        public int filledCount() { return filledCount; }
++        public int missingCount() { return states.length - filledCount; }
++        public boolean isComplete() { return filledCount == states.length; }
++
++        /** First unfilled index, or -1 when complete. For boot diagnostics. */
++        public int firstMissingIndex() {
++            for (int i = 0; i < filled.length; i++) {
++                if (!filled[i]) return i;
++            }
++            return -1;
++        }
++
++        public FastMap<S> build() {
++            if (!isComplete()) {
++                int missing = firstMissingIndex();
++                throw new IllegalStateException(
++                    "incomplete FastMap: " + missingCount() + "/" + states.length
++                        + " states missing, first at index " + missing
++                        + " coords " + Arrays.toString(coordsOf(missing, sizes, strides))
++                        + " sizes " + Arrays.toString(sizes));
++            }
++            // Builder owns these arrays and is not reused after build by
++            // contract; clone sizes/strides anyway so a retained builder
++            // reference cannot mutate the map.
++            return new FastMap<>(states, sizes.clone(), strides.clone());
++        }
++    }
++
++    // ---- index math (static, mirror-tested in scripts/mirror_test.py) ----
++
++    public static int[] stridesFor(int[] sizes) {
++        Objects.requireNonNull(sizes, "sizes");
++        int[] strides = new int[sizes.length];
++        int stride = 1;
++        for (int p = 0; p < sizes.length; p++) {
++            if (sizes[p] <= 0) {
++                throw new IllegalArgumentException("size<=0 at property " + p);
++            }
++            strides[p] = stride;
++            // Overflow here means product(sizes) > int range: fail loud
++            // (ArithmeticException) instead of wrapping to a small map.
++            stride = Math.multiplyExact(stride, sizes[p]);
++        }
++        return strides;
++    }
++
++    public static int totalStates(int[] sizes) {
++        Objects.requireNonNull(sizes, "sizes");
++        int total = 1;
++        for (int size : sizes) {
++            if (size <= 0) throw new IllegalArgumentException("size<=0");
++            total = Math.multiplyExact(total, size);
++        }
++        if (total > MAX_STATES) {
++            throw new IllegalArgumentException(
++                "total states " + total + " > MAX_STATES " + MAX_STATES);
++        }
++        return total;
++    }
++
++    public static int indexOf(int[] coords, int[] sizes) {
++        Objects.requireNonNull(coords, "coords");
++        Objects.requireNonNull(sizes, "sizes");
++        if (coords.length != sizes.length) {
++            throw new IllegalArgumentException(
++                "coords length " + coords.length + " != sizes length " + sizes.length);
++        }
++        int[] strides = stridesFor(sizes);
++        int index = 0;
++        for (int p = 0; p < coords.length; p++) {
++            checkCoord(p, coords[p], sizes[p]);
++            index += coords[p] * strides[p];
++        }
++        return index;
++    }
++
++    public static int[] coordsOf(int index, int[] sizes) {
++        Objects.requireNonNull(sizes, "sizes");
++        return coordsOf(index, sizes, stridesFor(sizes));
++    }
++
++    private static int[] coordsOf(int index, int[] sizes, int[] strides) {
++        int total = totalStates(sizes);
++        if (index < 0 || index >= total) {
++            throw new IndexOutOfBoundsException("index " + index + " states " + total);
++        }
++        int[] coords = new int[sizes.length];
++        for (int p = 0; p < sizes.length; p++) {
++            coords[p] = (index / strides[p]) % sizes[p];
++        }
++        return coords;
++    }
++
++    // ---- property / value index helpers (StateDefinition glue) ----
++
++    /** sizes[p] = number of possible values of property p, in definition order. */
++    public static int[] sizesOf(List<? extends Collection<?>> possibleValuesPerProperty) {
++        Objects.requireNonNull(possibleValuesPerProperty, "possibleValuesPerProperty");
++        int[] sizes = new int[possibleValuesPerProperty.size()];
++        for (int p = 0; p < sizes.length; p++) {
++            Collection<?> values = Objects.requireNonNull(
++                possibleValuesPerProperty.get(p), "possible values of property " + p);
++            if (values.isEmpty()) {
++                throw new IllegalArgumentException("property " + p + " has no values");
++            }
++            sizes[p] = values.size();
++        }
++        return sizes;
++    }
++
++    /** Index of {@code value} in a property's possible-values list. */
++    public static <V> int valueIndex(List<V> possibleValues, V value) {
++        Objects.requireNonNull(possibleValues, "possibleValues");
++        int index = possibleValues.indexOf(value);
++        if (index < 0) {
++            throw new IllegalArgumentException(
++                "value " + value + " not in possible values " + possibleValues);
++        }
++        return index;
++    }
++
++    /**
++     * Coordinates of a state given, per property (definition order), the
++     * possible-values list and the state's current value. This is the
++     * exact mapping the StateDefinition patch must get right; keeping it
++     * here makes it unit-testable without NMS classes.
++     */
++    public static int[] coordsForValues(
++            List<? extends List<?>> possibleValuesPerProperty, List<?> values) {
++        Objects.requireNonNull(possibleValuesPerProperty, "possibleValuesPerProperty");
++        Objects.requireNonNull(values, "values");
++        if (possibleValuesPerProperty.size() != values.size()) {
++            throw new IllegalArgumentException(
++                "properties " + possibleValuesPerProperty.size()
++                    + " != values " + values.size());
++        }
++        int[] coords = new int[values.size()];
++        for (int p = 0; p < coords.length; p++) {
++            @SuppressWarnings("unchecked")
++            List<Object> possible = (List<Object>) possibleValuesPerProperty.get(p);
++            coords[p] = valueIndex(possible, values.get(p));
++        }
++        return coords;
++    }
++
++    // ---- instance accessors ----
++
++    public int size() { return states.length; }
++    public int properties() { return sizes.length; }
++    public int[] sizes() { return sizes.clone(); }
++    public int[] strides() { return strides.clone(); }
++
++    public int sizeOf(int property) {
++        checkProperty(property);
++        return sizes[property];
++    }
++
++    public int strideOf(int property) {
++        checkProperty(property);
++        return strides[property];
++    }
++
++    public S get(int index) {
++        checkIndex(index);
++        return states[index];
++    }
++
++    public S get(int[] coords) {
++        return states[indexOf(coords)];
++    }
++
++    public int indexOf(int[] coords) {
++        Objects.requireNonNull(coords, "coords");
++        if (coords.length != sizes.length) {
++            throw new IllegalArgumentException(
++                "coords length " + coords.length + " != properties " + sizes.length);
++        }
++        int index = 0;
++        for (int p = 0; p < coords.length; p++) {
++            checkCoord(p, coords[p], sizes[p]);
++            index += coords[p] * strides[p];
++        }
++        return index;
++    }
++
++    public int[] coordsOf(int index) {
++        checkIndex(index);
++        int[] coords = new int[sizes.length];
++        for (int p = 0; p < sizes.length; p++) {
++            coords[p] = (index / strides[p]) % sizes[p];
++        }
++        return coords;
++    }
++
++    public int coord(int index, int property) {
++        checkIndex(index);
++        checkProperty(property);
++        return (index / strides[property]) % sizes[property];
++    }
++
++    /** Index of the neighbour state with property=valueIndex, others unchanged. */
++    public int neighbourIndex(int index, int property, int valueIndex) {
++        checkIndex(index);
++        checkProperty(property);
++        checkCoord(property, valueIndex, sizes[property]);
++        int current = (index / strides[property]) % sizes[property];
++        return index + (valueIndex - current) * strides[property];
++    }
++
++    public S neighbour(int index, int property, int valueIndex) {
++        return states[neighbourIndex(index, property, valueIndex)];
++    }
++
++    // ---- validation ----
++
++    /** Cheap boot check: no holes. O(states). */
++    public void validateNoHoles() {
++        for (int i = 0; i < states.length; i++) {
++            if (states[i] == null) {
++                throw new IllegalStateException(
++                    "hole at index " + i + " coords " + Arrays.toString(coordsOf(i)));
++            }
++        }
++    }
++
++    /**
++     * Dev/boot validation: no holes, every neighbour round-trips, and
++     * coordsOf/indexOf are exact inverses. O(states * sum(sizes)) —
++     * gate behind a dev flag for large blocks, do not run per tick.
++     */
++    public void validateComplete() {
++        validateNoHoles();
++        for (int i = 0; i < states.length; i++) {
++            if (indexOf(coordsOf(i)) != i) {
++                throw new IllegalStateException("coords round-trip failed at index " + i);
++            }
++            for (int p = 0; p < sizes.length; p++) {
++                int original = coord(i, p);
++                for (int v = 0; v < sizes[p]; v++) {
++                    int n = neighbourIndex(i, p, v);
++                    if (neighbourIndex(n, p, original) != i) {
++                        throw new IllegalStateException(
++                            "round-trip failed index=" + i + " property=" + p + " value=" + v);
++                    }
++                    if (coord(n, p) != v) {
++                        throw new IllegalStateException(
++                            "neighbour coord mismatch index=" + i + " property=" + p
++                                + " value=" + v);
++                    }
++                }
++            }
++        }
++    }
++
++    // ---- memory estimate (order-of-magnitude, not a measurement) ----
++
++    /**
++     * Estimated retained bytes of this map (excluding the state objects
++     * themselves, which exist either way): object + states ref array +
++     * sizes/strides int arrays, compressed oops, 8-byte alignment.
++     */
++    public long estimatedBytes() {
++        return estimatedBytesFor(sizes);
++    }
++
++    public static long estimatedBytesFor(int[] sizes) {
++        long states = totalStates(sizes);
++        long bytes = align8(OBJECT_HEADER_BYTES + 3 * REF_BYTES)
++            + align8(ARRAY_HEADER_BYTES + REF_BYTES * states)
++            + 2 * align8(ARRAY_HEADER_BYTES + INT_BYTES * (long) sizes.length);
++        return bytes;
++    }
++
++    /**
++     * Rough estimate of the vanilla per-state neighbour
++     * {@code Table<Property, Comparable, S>} retained bytes for the same
++     * block: per state, one table object plus one entry per
++     * (property, value) pair. Entry cost (map node + refs) is guessed
++     * at 40 bytes; real Guava HashBasedTable layout differs. Use only
++     * to sanity-check direction/magnitude before A/B measurement.
++     */
++    public static long vanillaNeighbourTableBytesEstimate(int[] sizes) {
++        long states = totalStates(sizes);
++        long entriesPerState = 0;
++        for (int size : sizes) entriesPerState += size;
++        long perState = align8(OBJECT_HEADER_BYTES + 4 * REF_BYTES)
++            + entriesPerState * 40L;
++        return Math.multiplyExact(states, perState);
++    }
++
++    /** Estimated saving vs vanilla neighbour tables; may be negative for tiny blocks. */
++    public long estimatedSavedBytes() {
++        return vanillaNeighbourTableBytesEstimate(sizes) - estimatedBytes();
++    }
++
++    private static long align8(long bytes) {
++        return (bytes + 7) & ~7L;
++    }
++
++    // ---- checks ----
++
++    private void checkIndex(int index) {
++        if (index < 0 || index >= states.length) {
++            throw new IndexOutOfBoundsException(
++                "index " + index + " states " + states.length);
++        }
++    }
++
++    private void checkProperty(int property) {
++        if (property < 0 || property >= sizes.length) {
++            throw new IndexOutOfBoundsException(
++                "property " + property + " properties " + sizes.length);
++        }
++    }
++
++    private static void checkCoord(int property, int value, int size) {
++        if (value < 0 || value >= size) {
++            throw new IndexOutOfBoundsException(
++                "property " + property + " value " + value + " size " + size);
++        }
++    }
++
++    @Override public String toString() {
++        return "FastMap[sizes=" + Arrays.toString(sizes)
++            + ", states=" + states.length
++            + ", estimatedBytes=" + estimatedBytes() + "]";
++    }
++}
+
+diff --git a/leaf-server/src/main/java/org/dreeam/leaf/ferrite/FerriteConfig.java b/leaf-server/src/main/java/org/dreeam/leaf/ferrite/FerriteConfig.java
+new file mode 100644
+index 0000000000..0000000000
+--- /dev/null
++++ b/leaf-server/src/main/java/org/dreeam/leaf/ferrite/FerriteConfig.java
+@@ -0,0 +1,107 @@
++// Patatas Leaf prototype config flag — not compiled/shipped yet.
++// Integration: Leaf config `performance.ferrite-fastmap` (default false).
++// When false, vanilla neighbour-Table path is used unchanged (A/B +
++// rollback). When true, StateHolder.with(...) resolves neighbours via
++// FastMap index arithmetic. Log once at boot.
++package org.dreeam.leaf.ferrite;
++
++import java.util.Locale;
++import java.util.Map;
++import java.util.Objects;
++import java.util.Properties;
++
++/**
++ * Single flag holder + tolerant parsing for the Leaf config value.
++ *
++ * <p>Parsing policy: {@link #parse(String)} is strict (unknown token =
++ * IllegalArgumentException, so a typo is loud in tests), while
++ * {@link #parseOrDefault(String, boolean)} is the boot-path variant:
++ * null/blank/unknown falls back to the default (off) instead of
++ * crashing the server over a config typo. The boot log line always
++ * states the effective value, so a silent fallback is still visible.
++ */
++public final class FerriteConfig {
++    public static final String SECTION = "performance";
++    public static final String NAME = "ferrite-fastmap";
++    public static final String KEY = SECTION + "." + NAME;
++    public static final boolean DEFAULT_ENABLED = false;
++
++    private static volatile boolean fastMapEnabled = DEFAULT_ENABLED;
++
++    private FerriteConfig() {}
++
++    public static boolean fastMapEnabled() {
++        return fastMapEnabled;
++    }
++
++    /** Called by Leaf config loader patch; also logs the boot line. */
++    public static void setFastMapEnabled(boolean enabled) {
++        fastMapEnabled = enabled;
++        System.out.println(bootLogLine(enabled));
++    }
++
++    public static String bootLogLine(boolean enabled) {
++        return "[PatatasLeaf] Ferrite FastMap " + (enabled ? "on" : "off")
++            + " (" + KEY + "=" + enabled + ")";
++    }
++
++    /** Test/dev only: restore default without logging. */
++    public static void resetForTests() {
++        fastMapEnabled = DEFAULT_ENABLED;
++    }
++
++    /**
++     * Strict parse. Accepts (case-insensitive, surrounding whitespace
++     * ignored): true/yes/on/1 and false/no/off/0.
++     */
++    public static boolean parse(String raw) {
++        Objects.requireNonNull(raw, "raw");
++        String token = raw.trim().toLowerCase(Locale.ROOT);
++        switch (token) {
++            case "true":
++            case "yes":
++            case "on":
++            case "1":
++                return true;
++            case "false":
++            case "no":
++            case "off":
++            case "0":
++                return false;
++            default:
++                throw new IllegalArgumentException(
++                    "invalid boolean for " + KEY + ": '" + raw + "'");
++        }
++    }
++
++    /** Boot-path parse: null/blank/unknown returns {@code fallback}. */
++    public static boolean parseOrDefault(String raw, boolean fallback) {
++        if (raw == null || raw.trim().isEmpty()) return fallback;
++        try {
++            return parse(raw);
++        } catch (IllegalArgumentException unknown) {
++            return fallback;
++        }
++    }
++
++    /**
++     * Apply from a flattened config map (key = {@link #KEY}). Returns
++     * true if the key was present. Unknown values fall back to
++     * {@link #DEFAULT_ENABLED} via {@link #parseOrDefault}.
++     */
++    public static boolean applyFromMap(Map<String, String> flattenedConfig) {
++        Objects.requireNonNull(flattenedConfig, "flattenedConfig");
++        if (!flattenedConfig.containsKey(KEY)) return false;
++        setFastMapEnabled(parseOrDefault(flattenedConfig.get(KEY), DEFAULT_ENABLED));
++        return true;
++    }
++
++    /** Same as {@link #applyFromMap(Map)} for java.util.Properties. */
++    public static boolean applyFromProperties(Properties properties) {
++        Objects.requireNonNull(properties, "properties");
++        if (!properties.containsKey(KEY)) return false;
++        setFastMapEnabled(
++            parseOrDefault(properties.getProperty(KEY), DEFAULT_ENABLED));
++        return true;
++    }
++}
+
+diff --git a/net/minecraft/world/level/block/state/StateHolder.java b/net/minecraft/world/level/block/state/StateHolder.java
+index 0000000000..0000000000 100644
+--- a/net/minecraft/world/level/block/state/StateHolder.java
++++ b/net/minecraft/world/level/block/state/StateHolder.java
+@@ -1,2 +1,8 @@ StateHolder fields
+ CONTEXT-REGEN-REQUIRED: replace with exact lines from applyPatches output (JDK 25) // class fields area
++// PatatasLeaf start - Ferrite FastMap (prototype, unverified)
++// Set once by StateDefinition when performance.ferrite-fastmap is on;
++// null/-1 = vanilla neighbour-Table path, unchanged.
++public int patatasIndex = -1;
++public org.dreeam.leaf.ferrite.FastMap<S> patatasFastMap;
++// PatatasLeaf end
+ CONTEXT-REGEN-REQUIRED: replace with exact lines from applyPatches output (JDK 25) // existing fields
+
+diff --git a/net/minecraft/world/level/block/state/StateHolder.java b/net/minecraft/world/level/block/state/StateHolder.java
+index 0000000000..0000000000 100644
+--- a/net/minecraft/world/level/block/state/StateHolder.java
++++ b/net/minecraft/world/level/block/state/StateHolder.java
+@@ -1,2 +1,14 @@ StateHolder.with
+ CONTEXT-REGEN-REQUIRED: replace with exact lines from applyPatches output (JDK 25) // with(Property, Comparable) body, before vanilla Table lookup
++// PatatasLeaf start - Ferrite FastMap (prototype, unverified)
++if (this.patatasFastMap != null) {
++    // TODO(applyPatches): property index in StateDefinition order;
++    // cache it (e.g. IdentityHashMap<Property<?>, Integer> on the
++    // definition) instead of scanning per call.
++    int propertyIndex = patatasPropertyIndex(property);
++    int valueIndex = org.dreeam.leaf.ferrite.FastMap.valueIndex(
++        property.getPossibleValues(), value);
++    return this.patatasFastMap.neighbour(
++        this.patatasIndex, propertyIndex, valueIndex);
++}
++// PatatasLeaf end
+ CONTEXT-REGEN-REQUIRED: replace with exact lines from applyPatches output (JDK 25) // vanilla neighbour Table lookup follows, unchanged
+
+diff --git a/net/minecraft/world/level/block/state/StateDefinition.java b/net/minecraft/world/level/block/state/StateDefinition.java
+index 0000000000..0000000000 100644
+--- a/net/minecraft/world/level/block/state/StateDefinition.java
++++ b/net/minecraft/world/level/block/state/StateDefinition.java
+@@ -1,2 +1,32 @@ StateDefinition build FastMap
+ CONTEXT-REGEN-REQUIRED: replace with exact lines from applyPatches output (JDK 25) // after all states created, where neighbour tables are populated
++// PatatasLeaf start - Ferrite FastMap (prototype, unverified)
++if (org.dreeam.leaf.ferrite.FerriteConfig.fastMapEnabled()) {
++    // TODO(applyPatches): exact field/method names for the ordered
++    // property list and each state's property values.
++    java.util.List<java.util.List<?>> possibleValues = this.properties.stream()
++        .map(p -> (java.util.List<?>) p.getPossibleValues())
++        .collect(java.util.stream.Collectors.toList());
++    org.dreeam.leaf.ferrite.FastMap.Builder<S> builder =
++        org.dreeam.leaf.ferrite.FastMap.builder(
++            org.dreeam.leaf.ferrite.FastMap.sizesOf(possibleValues));
++    for (S state : this.states) {
++        // values in the same property order as possibleValues
++        java.util.List<?> values = patatasValuesOf(state); // TODO
++        int[] coords = org.dreeam.leaf.ferrite.FastMap
++            .coordsForValues(possibleValues, values);
++        builder.put(coords, state); // duplicate/missing = boot failure
++        state.patatasIndex = org.dreeam.leaf.ferrite.FastMap
++            .indexOf(coords, org.dreeam.leaf.ferrite.FastMap.sizesOf(possibleValues));
++    }
++    org.dreeam.leaf.ferrite.FastMap<S> fastMap = builder.build();
++    fastMap.validateComplete(); // TODO: gate behind dev flag if boot cost matters
++    for (S state : this.states) {
++        state.patatasFastMap = fastMap;
++    }
++    // TODO(applyPatches): skip vanilla neighbour-Table population
++    // in this branch only; that skip is the actual RAM saving.
++} else {
++    // vanilla neighbour-table population, unchanged
++}
++// PatatasLeaf end
+ CONTEXT-REGEN-REQUIRED: replace with exact lines from applyPatches output (JDK 25) // end of state/neighbour construction

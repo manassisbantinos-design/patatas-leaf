@@ -19,7 +19,7 @@ Full assessment (what to port, expected gain, risks, time):
   for Mojang/Paper dependencies, several GB disk.
 - paperweight flow: apply patches, build paperclip jar, boot test
   world, A/B idle RSS + TPS with the flag on/off.
-- This VM has JDK 17 only, so the fork cannot be built here yet.
+- This VM has no JDK on PATH (verified 2026-12-25), so the fork cannot be built here yet.
 
 ## Batch update 2026-12-25 (boost priority)
 - FastMap implemented: `prototype/src/main/java/org/dreeam/leaf/ferrite/FastMap.java`
@@ -27,10 +27,39 @@ Full assessment (what to port, expected gain, risks, time):
 - Unit test: `prototype/src/test/java/org/dreeam/leaf/ferrite/FastMapTest.java`
   (plain main, no JUnit). Index math mirror-checked in Python; Java not
   compiled here (no JDK in VM).
-- Patch draft: `patches/0001-ferrite-fastmap.patch.draft` (StateHolder/
+- Patch: `patches/0001-ferrite-fastmap.patch` (converted from draft, see below) (StateHolder/
   StateDefinition integration, regenerate context after applyPatches).
 - CI: `.github/workflows/build.yml` dispatch-only: FastMap unit test +
   Leaf JDK25 applyPatches/createPaperclipJar, artifact only, no publish.
 - Next approval needed: Manassis approves creating GitHub repo(s) +
   pushing patatas-leaf / patatas-java, then run workflows manually.
   Nothing pushed/published yet.
+
+## Batch update 2026-12-25 (local advance, no publish)
+- FastMap hardened: `Builder` (duplicate/incomplete = boot failure),
+  property/value index helpers (`sizesOf`, `valueIndex`,
+  `coordsForValues`), `coordsOf`/`indexOf` inverses, bounds checks on
+  every entry point, overflow throws instead of wrapping, defensive
+  copies, memory estimate (`estimatedBytes` /
+  `vanillaNeighbourTableBytesEstimate`, order-of-magnitude only).
+- FerriteConfig hardened: strict `parse` + boot-safe
+  `parseOrDefault`, `applyFromMap`/`applyFromProperties`, boot line.
+- Tests expanded (`FastMapTest`, plain main): builder, helpers,
+  exhaustive coords round-trip, large maps (64^3, 16^5), overflow,
+  memory-estimate exact values, defensive copies, config parse.
+  Still NOT compiled here (no JDK in VM); index math + estimate +
+  config tokens mirror-checked by `scripts/mirror_test.py`
+  (87,779 checks, 2026-12-25). CI JDK 25 compile remains the gate.
+- Patch draft converted to `patches/0001-ferrite-fastmap.patch`:
+  paperweight-style format-patch, new files with full content
+  (verified: extracted new-file diffs `git apply` cleanly and match
+  `prototype/` byte-for-byte), NMS StateHolder/StateDefinition hunks
+  with placeholder context marked CONTEXT-REGEN-REQUIRED — full patch
+  fails closed until context is regenerated after `applyPatches`
+  on JDK 25. Old `.patch.draft` removed (superseded).
+- Benchmark: `scripts/benchmark-ab.sh` (flag off/on, world copy per
+  run, boot time + idle RSS capture; heap via jcmd and TPS via
+  console are TODO-VERIFY placeholders until a real jar exists).
+  `--dry-run` verified; no benchmark has been run.
+- Blockers unchanged: no JDK 25 here, no GitHub repo/push approval,
+  nothing published, no jar in the PatatasMC app.

@@ -38,6 +38,19 @@ public final class ModernFixWiringTest {
             throw new AssertionError("trim low heap");
         ModernFixConfig.setEnabled(false);
         if (ModernFixWiring.trimIfNeeded(0, 700)) throw new AssertionError("off trim");
+        // NMS entry points: off = onServerDone no-op, queue untouched
+        ModernFixWiring.onServerDone();
+        if (ModernFixWiring.trimIfNeeded()) throw new AssertionError("off trim live");
+        if (ModernFixWiring.maxHeapMb() <= 0 || ModernFixWiring.freeHeapMb() < 0)
+            throw new AssertionError("heap read");
+        ModernFixConfig.setEnabled(true);
+        AtomicInteger doneRan = new AtomicInteger();
+        // defer live-heap overload: defers only if this JVM heap <=1GB;
+        // either way onServerDone must not throw and must drain queue
+        ModernFixWiring.defer("done", doneRan::incrementAndGet);
+        ModernFixWiring.onServerDone();
+        if (ModernFixWiring.deferredCount() != 0)
+            throw new AssertionError("done drains");
         ModernFixConfig.resetForTests(); ModernFixWiring.resetForTests();
         System.out.println("ModernFixWiringTest OK");
     }

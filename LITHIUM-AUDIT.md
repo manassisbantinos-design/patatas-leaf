@@ -42,9 +42,14 @@ equivalents on top = conflict, not gain.
 
 - `entity.collisions` — Leaf has collision caching; delta unknown.
 - `ai.pathing` — Petal async pathfinding already in; delta unknown.
-- `block.fluid_state_caching`, `world.tick_scheduler` — check
-  against current Leaf before any work; may already be covered
-  under other names.
+- `block.fluid_state_caching` — checked 2026-12-25: COVERED
+  (0265 fluid-state access, 0277 canHoldAnyFluid, 0045 hash).
+  Drop unless profile disagrees.
+- `world.tick_scheduler` — checked 2026-12-25: no LevelTicks
+  patch in Leaf; only candidate with a real delta. Draft:
+  `patches/0009-lithium-tick-scheduler.patch` + clean-room
+  `lithium/LithiumTickScheduler.java` (bucket queue, parity
+  test green 7647 checks), gated default-off, NOT wired.
 
 Gate per candidate: entity-heavy A/B world on Kirin 710
 (MSPT p95 vs baseline Done 81.9s/TPS 20/335MB idle) +

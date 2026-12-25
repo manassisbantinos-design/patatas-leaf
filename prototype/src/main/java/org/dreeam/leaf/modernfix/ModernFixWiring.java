@@ -94,6 +94,32 @@ public final class ModernFixWiring {
         }
         return true;
     }
+    // ---- NMS patch entry points (0003 draft: one-line call sites) ----
+    /** Max heap MB from Runtime; dynamic, re-read every call. */
+    public static long maxHeapMb() {
+        return Runtime.getRuntime().maxMemory() / (1024L * 1024L);
+    }
+    /** Free heap MB (max - used), for trim checks at Done/reload. */
+    public static long freeHeapMb() {
+        Runtime r = Runtime.getRuntime();
+        return (r.maxMemory() - (r.totalMemory() - r.freeMemory()))
+            / (1024L * 1024L);
+    }
+    /** defer() with heap read live — NMS call site stays one line. */
+    public static boolean defer(String name, Runnable task) {
+        return defer(name, task, maxHeapMb());
+    }
+    /** trimIfNeeded() with heap read live — Done/reload call site. */
+    public static boolean trimIfNeeded() {
+        return trimIfNeeded(freeHeapMb(), maxHeapMb());
+    }
+    /** Single Done hook for the NMS patch: deferred FIFO, then trim. */
+    public static void onServerDone() {
+        if (!ModernFixConfig.enabled()) return; // off = stock, no-op
+        runDeferred();
+        trimIfNeeded();
+    }
+
     public static synchronized void resetForTests() {
         QUEUE.clear(); TRIM_HOOKS.clear();
     }

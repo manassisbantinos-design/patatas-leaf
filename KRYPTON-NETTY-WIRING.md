@@ -1,9 +1,11 @@
 # Krypton Netty wiring plan (Patatas Leaf, patch 0002)
 
 State 2026-12-25: policy (`KryptonConfig`) + config module
-(`KryptonNetwork`, default off) compile into paperclip; **no Netty
-handler wired yet, no gain claimed.** This doc + the pure-Java
-`KryptonFlushConsolidator` state machine are the wiring prototype.
+(`KryptonNetwork`, default off) compile into paperclip; handler
+`KryptonFlushHandler` (ChannelDuplexHandler) written and
+EmbeddedChannel-tested against real netty 4.2.15 jars; patch draft
+`patches/0002-krypton-flush.patch` written with placeholder NMS
+context. **Not installed in game yet, no gain claimed.**
 Gain est. (roadmap): network CPU −0–10%, TPS +0–3% with players,
 ~0 idle. LGPL-3.0-only upstream; Paper/Leaf already carry most of
 Krypton (Velocity lineage) — only flush consolidation is the delta.
@@ -84,7 +86,8 @@ public final class KryptonFlushHandler extends ChannelOutboundHandlerAdapter {
 
 ## Steps
 
-1. ✅ Policy + consolidator state machine + tests (this batch).
+1. ✅ Policy + consolidator + handler + EmbeddedChannel tests +
+   patch draft 0002 (placeholder context, renumber ~0316).
 2. CI session: applyAllPatches, confirm pipeline handler names/order
    in `Connection`/`ServerConnectionListener`, write feature patch
    `0002-krypton-flush.patch` (handler + install-on-PLAY + config).

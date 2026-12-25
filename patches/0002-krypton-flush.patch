@@ -1,0 +1,230 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Patatas Leaf prototype <noreply@patatasmc.gr>
+Date: Fri, 25 Dec 2026 21:02:00 +0200
+Subject: [PATCH] Krypton flush consolidation (draft, patch 0002)
+
+Krypton (LGPL-3.0-only upstream) network delta: batch small outbound
+packets, flush on 8KB queued / 2ms latency cap / urgent / close.
+Config performance.krypton.enabled, default false = handler never
+installed, stock Leaf Netty path (A/B + rollback). Gain est.
+network CPU -0-10%, TPS +0-3% with players, ~0 idle; unproven.
+
+STATUS / HOW TO APPLY (read before applying):
+- DRAFT, NOT applied. Handler + consolidator + config compile and
+  unit-test green locally (JDK 25, real netty 4.2.15 jars from the
+  boot-tested paperclip libraries; EmbeddedChannel test:
+  disabled/pre-PLAY pass-through, small held, timer flush, large and
+  control urgent flush). No in-game join test yet, no gain claimed.
+- This file mixes two paperweight roots for transport:
+  (a) leaf-server/src/main/java/org/dreeam/leaf/krypton/*.java are
+      plain Leaf server sources, already copied by
+      scripts/integrate-into-leaf.sh (whole krypton package, so the
+      handler compiles into paperclip with no script change).
+  (b) net/minecraft/network/Connection.java hunk belongs in a
+      paperweight feature patch (leaf-server/minecraft-patches/
+      features/NNNN-Krypton-flush.patch, renumber after 0314; 0315
+      is reserved for Ferrite FastMap, so expect 0316) and its
+      context lines are PLACEHOLDERS. CONTEXT-REGEN REQUIRED: CI
+      applyAllPatches, edit generated Connection, regenerate with
+      paperweight rebuild. Do not force-apply.
+- Hook points grounded in upstream Leaf patches (not guessed):
+  Connection#setupOutboundProtocol(ProtocolInfo) exists (patch 0214,
+  protocol.id() == ConnectionProtocol.LOGIN pattern; PLAY id to
+  re-verify in generated sources), HandlerNames.ENCODER exists
+  (0214 addAfter ENCODER/UNBUNDLER), channel field + eventLoop
+  (patch 0204). Exact pipeline order/names still to confirm in the
+  applied tree: handler must sit last outbound, after
+  encoder/compression/cipher, before socket.
+- Install rule: only when KryptonConfig.enabled() AND outbound
+  protocol becomes PLAY; setPlayState(true) then. Handshake/status/
+  login/configuration/disconnect/keepalive-class traffic is never
+  held. Geyser/Bedrock UDP path untouched.
+- Compression threshold (shouldCompress 256B) NOT in this patch:
+  protocol-visible, separate patch after flush A/B passes.
+  Native libdeflate/cipher out of scope (Android bionic).
+- Verify before any claim (KRYPTON-NETTY-WIRING.md steps 3-5):
+  boot flag off/on TPS 20, Java join/move/chat/disconnect, Bedrock
+  join, 10min idle keepalive, Kirin 710 A/B 1-4 players MSPT p95 +
+  network CPU; keep only if >=2% MSPT or >=5% network CPU win.
+
+
+diff --git a/leaf-server/src/main/java/org/dreeam/leaf/krypton/KryptonFlushHandler.java b/leaf-server/src/main/java/org/dreeam/leaf/krypton/KryptonFlushHandler.java
+new file mode 100644
+index 0000000000..0000000000
+--- /dev/null
++++ b/leaf-server/src/main/java/org/dreeam/leaf/krypton/KryptonFlushHandler.java
+@@ -0,0 +1,143 @@
++// Patatas Leaf — Krypton (LGPL-3.0-only upstream) flush-consolidation
++// Netty handler. Thin ChannelDuplexHandler delegating all
++// HOLD/FLUSH decisions to KryptonFlushConsolidator (pure Java,
++// unit-tested). Installed disabled; enabled only in PLAY state by
++// the Connection hook in patches/0002-krypton-flush.patch, so
++// handshake/status/login/configuration traffic is never held.
++// Default config off = handler not installed at all (stock Leaf).
++//
++// Insertion point: last outbound handler before the socket, after
++// encoder/compression/cipher, so ByteBuf.readableBytes() is the true
++// wire size and HOLD only delays flush(), never encoding. Ordering
++// is preserved by Netty: HOLD is write-without-flush only.
++package org.dreeam.leaf.krypton;
++
++import io.netty.buffer.ByteBuf;
++import io.netty.channel.ChannelHandlerContext;
++import io.netty.channel.ChannelDuplexHandler;
++import io.netty.channel.ChannelPromise;
++import java.util.concurrent.ScheduledFuture;
++import java.util.concurrent.TimeUnit;
++
++public final class KryptonFlushHandler extends ChannelDuplexHandler {
++
++    public static final String HANDLER_NAME = "patatas_krypton_flush";
++
++    private final KryptonFlushConsolidator consolidator;
++    private volatile boolean playState;
++    private ScheduledFuture<?> timer;
++
++    public KryptonFlushHandler() {
++        this(new KryptonFlushConsolidator(KryptonConfig.enabled()));
++    }
++
++    KryptonFlushHandler(KryptonFlushConsolidator consolidator) {
++        this.consolidator = consolidator;
++    }
++
++    /** Called by the Connection hook when outbound protocol = PLAY. */
++    public void setPlayState(boolean playState) {
++        this.playState = playState;
++    }
++
++    public boolean isPlayState() {
++        return playState;
++    }
++
++    @Override
++    public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
++        if (!playState) {
++            // Handshake/status/login/configuration: stock behaviour,
++            // never hold (disconnect/keepalive-class safety).
++            ctx.write(msg, promise);
++            return;
++        }
++        int bytes = msg instanceof ByteBuf buf ? buf.readableBytes() : 0;
++        // Non-ByteBuf / control messages and a full write buffer are
++        // urgent: flush everything held ahead of them, never grow
++        // the outbound buffer unboundedly (backpressure rule).
++        boolean urgent = bytes == 0 || !ctx.channel().isWritable();
++        KryptonFlushConsolidator.Decision decision =
++            consolidator.onPacket(bytes, urgent, System.nanoTime());
++        if (decision == KryptonFlushConsolidator.Decision.FLUSH) {
++            cancelTimer();
++            ctx.write(msg, promise);
++            ctx.flush();
++        } else {
++            ctx.write(msg, promise);
++            armTimer(ctx);
++        }
++    }
++
++    @Override
++    public void flush(ChannelHandlerContext ctx) {
++        // Vanilla flush() is advisory while consolidating small
++        // packets; the latency-cap timer / queue-size / urgent paths
++        // force the real flush. Nothing held = pass through.
++        if (consolidator.queuedBytes() == 0) {
++            ctx.flush();
++        }
++    }
++
++    @Override
++    public void channelWritabilityChanged(ChannelHandlerContext ctx) {
++        if (!ctx.channel().isWritable()
++                && consolidator.onChannelInactive()
++                    == KryptonFlushConsolidator.Decision.FLUSH) {
++            cancelTimer();
++            ctx.flush();
++        }
++        ctx.fireChannelWritabilityChanged();
++    }
++
++    @Override
++    public void channelInactive(ChannelHandlerContext ctx) {
++        if (consolidator.onChannelInactive()
++                == KryptonFlushConsolidator.Decision.FLUSH) {
++            ctx.flush();
++        }
++        cancelTimer();
++        ctx.fireChannelInactive();
++    }
++
++    @Override
++    public void handlerRemoved(ChannelHandlerContext ctx) {
++        cancelTimer();
++    }
++
++    private void armTimer(ChannelHandlerContext ctx) {
++        if (timer != null && !timer.isDone()) {
++            return; // already armed from first held packet
++        }
++        long delay = consolidator.nanosUntilFlush(System.nanoTime());
++        if (delay < 0) {
++            return;
++        }
++        timer = ctx.executor().schedule(() -> {
++            if (consolidator.onTimer()
++                    == KryptonFlushConsolidator.Decision.FLUSH) {
++                ctx.flush();
++            }
++        }, delay, TimeUnit.NANOSECONDS);
++    }
++
++    private void cancelTimer() {
++        if (timer != null) {
++            timer.cancel(false);
++            timer = null;
++        }
++    }
++
++    // A/B counters (spark / benchmark export).
++    public long packetsHeld() {
++        return consolidator.packetsHeld();
++    }
++
++    public long flushes() {
++        return consolidator.flushes();
++    }
++
++    public int queuedBytes() {
++        return consolidator.queuedBytes();
++    }
++}
+diff --git a/net/minecraft/network/Connection.java b/net/minecraft/network/Connection.java
+index 0000000000..0000000000 100644
+--- a/net/minecraft/network/Connection.java
++++ b/net/minecraft/network/Connection.java
+@@ -348,6 +348,20 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
+         syncAfterConfigurationChange(this.channel.writeAndFlush(configMessage.andThen(ctx -> this.sendLoginDisconnect = isLoginProtocol)));
+     }
+ 
++    // Patatas Leaf start - Krypton flush consolidation (draft 0002)
++    // PLACEHOLDER CONTEXT: regen after applyAllPatches. Install once,
++    // only when enabled and outbound protocol reaches PLAY, as the
++    // last outbound handler (after encoder/compression/cipher).
++    // Call from setupOutboundProtocol after configMessage flush:
++    //   patatasInstallKrypton(protocol);
++    private void patatasInstallKrypton(final ProtocolInfo<?> protocol) {
++        if (!org.dreeam.leaf.krypton.KryptonConfig.enabled()) return;
++        if (protocol.id() != ConnectionProtocol.PLAY) return;
++        var pipeline = this.channel.pipeline();
++        var existing = pipeline.get(
++            org.dreeam.leaf.krypton.KryptonFlushHandler.HANDLER_NAME);
++        if (existing == null) {
++            var handler = new org.dreeam.leaf.krypton.KryptonFlushHandler();
++            handler.setPlayState(true);
++            pipeline.addLast(
++                org.dreeam.leaf.krypton.KryptonFlushHandler.HANDLER_NAME,
++                handler);
++        }
++    }
++    // Patatas Leaf end - Krypton flush consolidation
++
+     public void setListenerForServerboundHandshake(final PacketListener packetListener) {

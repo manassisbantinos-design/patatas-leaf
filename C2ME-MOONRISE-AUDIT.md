@@ -44,3 +44,10 @@ section order; serial vs 2/4/6/8/99 workers byte-identical +
 parity hash equal (C2meDeltaTest OK, JDK25). Task failure aborts
 whole chunk, no partial merge. Still NOT wired into Moonrise;
 gates above unchanged.
+
+## Patch draft (2026-12-25)
+`patches/0004-c2me-delta.patch`: delta-only parallel density
+precompute (pure sampling, ordered merge, serial doFill unchanged,
+fallback to stock on failure), triple-gated default off. Explicitly
+NOT parallel doFill (shared NoiseChunk aquifer/vein state breaks
+parity at section bands). Context-regen required on 26.1.2.

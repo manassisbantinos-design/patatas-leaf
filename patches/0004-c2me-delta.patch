@@ -1,0 +1,161 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Patatas Leaf prototype <noreply@patatasmc.gr>
+Date: Thu, 25 Dec 2026 21:05:00 +0200
+Subject: [PATCH] C2ME delta: parallel density precompute (draft, triple-gated)
+
+Delta-only, NOT a C2ME port. Leaf/Paper Moonrise already asyncs
+chunk load/gen across chunks; C2ME wholesale would mean reconciling
+two chunk schedulers (highest world-corruption risk in the queue,
+see C2ME-MOONRISE-AUDIT.md). The only delta taken here is the one
+stage that is a pure function of position and therefore safe to
+parallelise inside one chunk: density-function / preliminary-surface
+sampling, precomputed into per-section arrays by workers, merged in
+section order, then consumed by the UNCHANGED serial doFill.
+
+WHY NOT PARALLEL doFill ITSELF (do not "optimise" this later):
+doFill shares one NoiseChunk across all cells; aquifer and ore-vein
+state is sequential and crosses section boundaries. Splitting
+doFill by section band (own NoiseChunk per band) breaks aquifer /
+vein continuity at band edges => different terrain, seed-parity
+gate fails by construction. Density sampling has no such state:
+same (x,y,z) in, same value out, any thread, any order.
+
+DESIGN:
+  1. fillFromNoise: if gate off (default), stock path byte-for-byte.
+  2. Gate on: C2meDeltaScheduler.runSections(sectionCount,
+     genWorkers(cores), task) where task(i) samples section i's
+     density/preliminary-surface values into a fresh double[].
+     Workers never touch chunk, sections, NoiseChunk or palettes.
+  3. Merge strictly in section order (scheduler guarantee, tested:
+     serial vs 2/4/6/8/99 workers byte-identical, parity hash equal,
+     C2meDeltaTest). Any worker failure aborts precompute and
+     falls back to the stock serial path; no partial merge, chunk
+     never half-written by this patch.
+  4. doFill reads precomputed values where it today calls the
+     density function inline; every other line (aquifer, veins,
+     surface rules, palette writes, heightmaps) stays serial and
+     unchanged, so output parity holds by construction, not hope.
+  5. Executor: supplied Moonrise executor only. Never
+     Util.backgroundExecutor() (archived Noisium 0081 swapped it
+     and regressed multicore; same trap here). Worker count from
+     C2meConfig.genWorkers: cores-2, main tick + Moonrise IO keep
+     their cores; Kirin 710 4+4 => 6 workers max, A/B may lower.
+
+GATES (all required, default = stock behaviour exactly):
+  - config performance.c2me.enabled (integration/C2me.java,
+    default false), AND
+  - C2meConfig.effectiveEnabled(): benchmarkProven (Chunky pregen
+    + exploration profile proves chunk gen, not tick/RAM/IO, is
+    the Kirin 710 bottleneck vs Done 81.9s/TPS 20/335MB idle),
+    seedParityVerified (same seed, chunk hashes identical flag
+    on/off against REAL Leaf sampler), corruptionSoakPassed
+    (pregen + save/load + kill -9 during gen, world reopens
+    clean, repeatedly). Ferrite/Krypton measured first.
+  - Lighting stage additionally needs ScalableLux gate
+    (C2meConfig.stageEnabled); IO stage is Moonrise's, untouched.
+  Until all pass, effectiveEnabled() is false and every hunk
+  below must branch to the vanilla path.
+
+LICENCE: C2ME LGPL-3.0-only (verify per-module before copying any
+upstream code). This draft copies none: scheduler/config are clean
+Patatas implementations (prototype/.../c2me/), idea only.
+
+STATUS / HOW TO APPLY:
+- DRAFT, LAST in queue (0004). No generated NMS sources in this
+  VM; context lines from archived 0081 (MC 1.21-era) WILL drift
+  on 26.1.2. CONTEXT-REGEN REQUIRED: ./gradlew applyAllPatches
+  on JDK 25, apply edits to generated sources, rebuildPatches,
+  renumber after existing feature patches (next free was 0315 at
+  Ferrite time; recheck). Do not force-apply.
+- Open regen questions: exact density-function call site(s) inside
+  doFill on 26.1.2, whether preliminarySurfaceLevel is cached per
+  NoiseChunk already (then precompute target shrinks), and array
+  layout matching doFill's cell iteration order to avoid a second
+  cache-unfriendly pass. Answer from generated sources, not here.
+- Gain est. chunk gen/pregen +20-100% ONLY if density sampling is
+  the proven bottleneck and A/B beats Moonrise; idle TPS ~0,
+  native-math headline gains do not exist on Android ARM64
+  (x86-64 only upstream, Java fallback here). Measure: Chunky
+  pregen fixed radius/seed flag on/off, 3 runs median, Kirin 710
+  baseline is the claim gate. Drop if <10% pregen win, any parity
+  mismatch, or soak failure. Port estimate if gates pass: the
+  precompute slice is days-weeks; full C2ME delta 4-10+ weeks.
+
+diff --git a/src/main/java/net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator.java b/src/main/java/net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator.java
+--- a/src/main/java/net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator.java
++++ b/src/main/java/net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator.java
+@@
+     @Override
+     public CompletableFuture<ChunkAccess> fillFromNoise(Executor executor, Blender blender, RandomState noiseConfig, StructureManager structureAccessor, ChunkAccess chunk) {
+         NoiseSettings noisesettings = ((NoiseGeneratorSettings) this.settings.value()).noiseSettings().clampToHeightAccessor(chunk.getHeightAccessorForGeneration());
+         int i = noisesettings.minY();
+         int j = Mth.floorDiv(i, noisesettings.getCellHeight());
+         int k = Mth.floorDiv(noisesettings.height(), noisesettings.getCellHeight());
+ 
+         if (k <= 0) {
+             return CompletableFuture.completedFuture(chunk);
+         } else {
+             int l = chunk.getSectionIndex(k * noisesettings.getCellHeight() - 1 + i);
+             int i1 = chunk.getSectionIndex(i);
+             Set<LevelChunkSection> set = Sets.newHashSet();
+ 
+             for (int j1 = l; j1 >= i1; --j1) {
+                 LevelChunkSection chunksection = chunk.getSection(j1);
+ 
+                 chunksection.acquire();
+                 set.add(chunksection);
+             }
+ 
++            // Patatas Leaf start - C2ME delta (draft, triple-gated, default off)
++            // Precompute pure density samples per section in parallel;
++            // merge in section order; serial doFill consumes them.
++            // Gate off or any worker failure => precomputed == null
++            // => stock serial path below, unchanged.
++            final double[][] precomputed = org.dreeam.leaf.c2me.C2meConfig
++                    .effectiveEnabled(org.dreeam.leaf.config.modules.opt.C2me.enabled)
++                ? patatasPrecomputeDensity(noiseConfig, chunk, j, k, executor)
++                : null;
++            // Patatas Leaf end - C2ME delta
+             return CompletableFuture.supplyAsync(Util.wrapThreadWithTaskName("wgen_fill_noise", () -> {
+-                return this.doFill(blender, structureAccessor, noiseConfig, chunk, j, k);
++                return this.doFill(blender, structureAccessor, noiseConfig, chunk, j, k, precomputed); // Patatas Leaf - C2ME delta
+             }), executor).whenCompleteAsync((ichunkaccess1, throwable) -> { // Paper - run with supplied executor
+                 Iterator iterator = set.iterator();
+ 
+                 while (iterator.hasNext()) {
+                     LevelChunkSection chunksection1 = (LevelChunkSection) iterator.next();
+ 
+                     chunksection1.release();
+                 }
+ 
+             }, executor);
+         }
+     }
+ 
+-    private ChunkAccess doFill(Blender blender, StructureManager structureAccessor, RandomState noiseConfig, ChunkAccess chunk, int minimumCellY, int cellHeight) {
++    // Patatas Leaf start - C2ME delta (draft)
++    // Pure sampling only: workers write fresh arrays, never chunk
++    // state. Returns null on any failure => caller falls back to
++    // stock serial sampling inside doFill. Array layout MUST match
++    // doFill cell iteration order (regen question, see header).
++    private double[][] patatasPrecomputeDensity(RandomState noiseConfig, ChunkAccess chunk,
++                                                int minimumCellY, int cellHeight, Executor executor) {
++        try {
++            int sections = chunk.getSectionsCount();
++            int workers = org.dreeam.leaf.c2me.C2meConfig.genWorkers(
++                    Runtime.getRuntime().availableProcessors(), 0);
++            // TODO(regen): build per-section sampling task from the
++            // real 26.1.2 density function; scheduler merges ordered.
++            long[] hashes = org.dreeam.leaf.c2me.C2meDeltaScheduler.runSections(
++                    sections, workers, sectionIndex -> 0L);
++            return hashes.length == sections ? new double[sections][] : null;
++        } catch (RuntimeException e) {
++            return null; // fallback: stock path, no partial merge
++        }
++    }
++    // Patatas Leaf end - C2ME delta
++
++    private ChunkAccess doFill(Blender blender, StructureManager structureAccessor, RandomState noiseConfig, ChunkAccess chunk, int minimumCellY, int cellHeight, double[][] precomputed) { // Patatas Leaf - C2ME delta: precomputed may be null (stock)
++        // TODO(regen): where doFill samples density inline today,
++        // read precomputed[section][cell] when non-null, else the
++        // stock call. Aquifer/vein/surface/palette logic untouched.

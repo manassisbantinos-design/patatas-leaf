@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Patatas Leaf prototype <noreply@patatasmc.gr>
+Date: Fri, 25 Dec 2026 21:01:30 +0200
+Subject: [PATCH] ModernFix server subset: deferred startup + trim (draft)
+
+Server subset of ModernFix (LGPL-3.0-only upstream; policy
+reimplemented, no code copied): deferrable startup tasks run after
+Done on tight heap (<=1GB), bounded LRU reload cache (5% heap,
+clamp 8-128MB), cache trim below 15% free heap. Client/model/
+mod-loader wins do not exist on Leaf and are not ported.
+Config performance.modernfix.enabled, default false = stock Leaf
+startup/reload (A/B + rollback). Gain est. boot -0-10%, RAM -0-5%;
+drop if A/B <5% (BOOST-ROADMAP.md, MODERNFIX-WIRING.md).
+
+STATUS / HOW TO APPLY (read before applying):
+- DRAFT. NMS hunk below is a PLACEHOLDER: context lines will not
+  match generated sources. Do not force-apply.
+- Sources already compile into paperclip via
+  scripts/integrate-into-leaf.sh: prototype modernfix/
+  (ModernFixConfig + ModernFixWiring, unit-tested local JDK 25)
+  and integration/ModernFixSubset.java (config module, default
+  off). This patch only adds the NMS call site(s).
+- CI route (same as Ferrite): after applyAllPatches + integrate,
+  run scripts/apply-modernfix-nms.py . — anchor-edits generated
+  MinecraftServer.java (import + onServerDone() after the Done
+  log), idempotent, exit 2 + modernfix-nms-context.txt on drift.
+  NOT yet added to the workflow; parent adds the one line after
+  the Ferrite line when ready (browser edit, workflow permission).
+- Durable form after CI applies clean: commit edit inside
+  Leaf-Server, ./gradlew rebuildPatches ->
+  leaf-server/minecraft-patches/features/0316-ModernFix-Subset.patch
+  (next free after Ferrite 0315; verify number at regen).
+- Iteration 1 = Done hook only (deferred FIFO + trim, no-op off).
+  Iteration 2, only from a real context dump: <=3 deferrable
+  datapack/registry warm-up sites wrapped in
+  ModernFixWiring.defer(name, task) (caller runs inline when it
+  returns false), <=2 unbounded reload maps replaced by
+  ReloadCache with versioned keys, trimIfNeeded() on reload
+  completion. No wholesale port.
+- Verify before any claim: boot flag off (Done, stock), flag on
+  (Done, deferred tasks ran, no late errors), datapack reload
+  recipes/tags identical, join + Geyser smoke, 1h soak no OOM,
+  A/B x3 median VM + Kirin 710 vs Done 81.9s/TPS 20/335MB
+  (BENCHMARK.md). Gain <5% -> drop, keep docs.
+
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ CONTEXT-REGEN REQUIRED: generated source after applyAllPatches @@
++import org.dreeam.leaf.modernfix.ModernFixWiring; // PatatasLeaf - ModernFix
+@@ after the "Done (" startup log line in initServer/runServer @@
+         LOGGER.info("Done ({})! For help, type \"help\"", ...);
++        org.dreeam.leaf.modernfix.ModernFixWiring.onServerDone(); // PatatasLeaf - ModernFix subset Done hook (default off)
+@@ iteration 2 only, sites TBD from context dump @@
+-        <datapack/registry warm-up call>;
++        if (!org.dreeam.leaf.modernfix.ModernFixWiring.defer("<name>", () -> <datapack/registry warm-up call>)) {
++            <datapack/registry warm-up call>; // stock path when off/big heap
++        }

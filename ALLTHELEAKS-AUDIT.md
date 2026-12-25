@@ -34,3 +34,13 @@ stability, avoiding slow growth -> OOM on 700MB heap. No TPS claim.
 Integration config module `performance.alltheleaks`, not wired into
 Leaf caches yet. Wiring gate: 24h soak on Kirin 710 shows growth
 without it; otherwise drop (roadmap rule).
+
+## Patch draft 0008 (2026-12-25)
+`patches/0008-alltheleaks.patch` + `alltheleaks/LeakGuardWiring.java`
+(clear-hook registry, bounded pool policy, soak sampler; tests
+AllTheLeaksTest + LeakGuardWiringTest green JDK 25). Real anchor:
+Leaf `NodeEvaluatorCache` return pool is an unbounded deque per
+feature — capped via keepPooled when enabled, stock when off.
+World-unload/stop call site pending generated-source context
+(apply-*-nms.py route). Not applied/boot-tested; 24h soak gates
+default-on, else drop.

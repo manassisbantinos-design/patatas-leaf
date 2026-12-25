@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Patatas Leaf prototype <noreply@patatasmc.gr>
+Date: Fri, 25 Dec 2026 21:05:00 +0200
+Subject: [PATCH] Lithium world.tick_scheduler candidate (draft, gated)
+
+Queue 0009. Lithium is already inside Leaf (15 modules,
+LITHIUM-AUDIT.md) — this is NOT a re-port. Of the 4 candidate
+gaps, checked 2026-12-25 against upstream Leaf ver/26.1.2:
+  - block.fluid_state_caching: COVERED (0265 fluid-state access
+    + section fluidCount, 0277 canHoldAnyFluid mask, 0045
+    FluidOcclusionCacheKey hash). Drop unless profile disagrees.
+  - entity.collisions / ai.pathing: covered territory
+    (0269/0270, 0101 Petal + 0082 DAB), delta unproven.
+  - world.tick_scheduler: NO LevelTicks/scheduled-tick patch in
+    Leaf feature list. Only candidate with a real delta to test.
+
+Clean-room core (no Lithium code copied; LGPL-3.0 attribution
+required if upstream code is ever used):
+  prototype/.../lithium/LithiumTickScheduler.java
+  Bucket-by-triggerTick queue replacing one PriorityQueue;
+  offer = bucket append, drain touches only due buckets.
+  Parity contract: drain order == vanilla (triggerTick,
+  subTickOrder, insertion seq) exactly — redstone timing must
+  not move. Unit parity vs PriorityQueue reference green local
+  JDK 25: LithiumTickSchedulerTest OK (7647 checks, seed 42,
+  interleaved drains + dedup + budget remainder).
+  Dedup of identical (pos,type,trigger) is an ASSUMPTION —
+  verify vs generated LevelTicks; drop dedup if vanilla differs.
+
+GATES (all required, default = stock behaviour exactly):
+  - config performance.lithium-audit.enabled (default false), AND
+  - LithiumAuditConfig.portAllowed("world.tick_scheduler", true):
+    benchmarkProven + parityVerified, set only after
+    LITHIUM-BENCHMARK-PLAN.md candidate-4 protocol passes:
+    redstone/fluid ~10k scheduled ticks/s, MSPT p95 win >=5%
+    (below = noise), clock period exact in ticks, no dropped/
+    duplicated ticks after save-load, 1h soak, Kirin 710
+    baseline Done 81.9s/TPS 20/335MB is the claim gate.
+  Until then NOT wired into any tick path. Gain est. unknown,
+  assume ~0 idle; only scheduled-tick-heavy worlds can win.
+
+STATUS / HOW TO APPLY:
+- DRAFT. No generated NMS sources in this VM; LevelTicks context
+  below is anchor-level only and WILL drift on 26.1.2.
+  CONTEXT-REGEN REQUIRED: ./gradlew applyAllPatches (JDK 25),
+  read generated LevelTicks/ScheduledTick, adapt the three
+  hooks (schedule / hasScheduledTick / tick drain), keep the
+  vanilla queue as flag-off path, rebuildPatches, renumber
+  after existing feature patches (next free upstream: 0315).
+  Do not force-apply.
+- Prototype ships in CI paperclip via integrate-into-leaf.sh
+  (lithium package already listed), unwired.
+
+diff --git a/net/minecraft/world/ticks/LevelTicks.java b/net/minecraft/world/ticks/LevelTicks.java
+--- a/net/minecraft/world/ticks/LevelTicks.java
++++ b/net/minecraft/world/ticks/LevelTicks.java
+@@ anchor: fields + schedule/tick methods (CONTEXT-REGEN)
+ public class LevelTicks<T> implements LevelTickAccess<T> {
++    // Patatas Leaf start - Lithium tick_scheduler candidate (gated)
++    // Flag off (default): every method below delegates to the
++    // vanilla PriorityQueue path unchanged. Flag on only via
++    // LithiumAuditConfig.portAllowed("world.tick_scheduler", cfg).
++    private final org.dreeam.leaf.lithium.LithiumTickScheduler patatasQueue =
++            new org.dreeam.leaf.lithium.LithiumTickScheduler();
++    private boolean patatasEnabled() {
++        return org.dreeam.leaf.lithium.LithiumAuditConfig
++                .portAllowed("world.tick_scheduler",
++                        org.dreeam.leaf.config.modules.opt.LithiumAudit.enabled);
++    }
++    // Hooks to adapt at context-regen (names from vanilla API):
++    //  schedule(ScheduledTick)      -> patatasQueue.offer(pos.asLong(),
++    //      typeId(type), triggerTick, priority.ordinal()) when enabled;
++    //      keep ScheduledTick payload map pos+type+trigger -> tick.
++    //  hasScheduledTick(pos, type)  -> patatasQueue.hasScheduled(...)
++    //      (verify vanilla dedup semantics first, see header).
++    //  tick(currentTick, budget, consumer) -> drainDue(currentTick,
++    //      budget), resolve payloads, consumer.accept in drain order.
++    // Save/load (SavedTick list) must round-trip both queues:
++    // flag flip across restart must not drop/duplicate ticks —
++    // parity gate covers this explicitly.
++    // Patatas Leaf end - Lithium tick_scheduler candidate
+ }

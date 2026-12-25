@@ -1,0 +1,208 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Patatas Leaf prototype <noreply@patatasmc.gr>
+Date: Fri, 25 Dec 2026 21:02:00 +0200
+Subject: [PATCH] AllTheLeaks guard: bounded pools + clear-on-unload (draft)
+
+Queue 0008 (MIT idea, own code; mod/Forge fixes n/a on Leaf, see
+ALLTHELEAKS-AUDIT.md). Config performance.alltheleaks, default
+enabled=false = stock Leaf exactly (A/B + rollback). When enabled:
+- NodeEvaluatorCache return pool capped per feature key
+  (LeakGuardWiring.keepPooled; stock deque is unbounded, a real
+  long-uptime growth site on 700MB heap)
+- clear-on-world-unload/stop hook registry (failure-isolated)
+- soak sampler: >5MB/h growth after warm-up = leak suspect log
+
+STATUS / HOW TO APPLY (draft, read first):
+- NOT applied, NOT boot-tested. Prototype compiles+unit-tests green
+  local JDK 25 (AllTheLeaksTest, LeakGuardWiringTest, FastMapTest
+  62179 checks) and ships in CI paperclip via integrate-into-leaf.sh
+  (alltheleaks package + AllTheLeaksGuard config), unwired.
+- (a) alltheleaks/*.java + config module: plain Leaf sources, copy.
+- (b) NodeEvaluatorCache hunk context is REAL upstream Leaf
+  ver/26.1.2 (checked 2026-12-25); transport draft: apply in Leaf
+  tree, rebuildPatches, do not force-apply. Entry size 64KB is an
+  estimate - measure NodeEvaluator retained size before tuning cap.
+- World-unload/stop call site NOT in this draft: needs generated
+  MinecraftServer/CraftWorld context (apply-*-nms.py route, cf.
+  ModernFix 0316; next free feature number verify at regen).
+  LeakGuardWiring.onUnloadOrStop(true) is the one-line hook.
+- Gate before default-on: 24h Kirin 710 soak (scripts/
+  soak-alltheleaks.sh) shows growth stock vs flat guard-on, else
+  drop (roadmap rule). Gain est: short session ~0, 24h RAM
+  stability/OOM avoidance. No TPS claim.
+
+diff --git a/leaf-server/src/main/java/org/dreeam/leaf/alltheleaks/LeakGuardConfig.java b/leaf-server/src/main/java/org/dreeam/leaf/alltheleaks/LeakGuardConfig.java
+new file mode 100644
+index 0000000000..0000000000
+--- /dev/null
++++ b/leaf-server/src/main/java/org/dreeam/leaf/alltheleaks/LeakGuardConfig.java
+@@ -0,0 +1,43 @@
++// Patatas Leaf prototype — AllTheLeaks (MIT upstream) vanilla-common
++// subset only. Mod/Forge-specific fixes are n/a on Leaf (no Forge
++// mods). Portable ideas: bounded caches, clear on world unload/stop,
++// soak leak-slope detection. Pure policy, unit-tested, default off =
++// stock Leaf. Not wired into Leaf caches yet; 24h soak gates wiring.
++package org.dreeam.leaf.alltheleaks;
++
++public final class LeakGuardConfig {
++    public static final String KEY = "performance.alltheleaks";
++    public static final boolean DEFAULT_ENABLED = false;
++    /** Cache cap as fraction of max heap (entries approx via MB). */
++    public static final double CACHE_FRACTION = 0.03;
++    /** Growth above this MB/hour after warm-up = leak suspect. */
++    public static final double LEAK_MB_PER_HOUR = 5.0;
++
++    private static volatile boolean enabled = DEFAULT_ENABLED;
++    private LeakGuardConfig() {}
++    public static boolean enabled() { return enabled; }
++    public static void setEnabled(boolean v) {
++        enabled = v;
++        System.out.println("[PatatasLeaf] AllTheLeaks guard " + (v ? "on" : "off")
++            + " (" + KEY + "=" + v + ")");
++    }
++    public static void resetForTests() { enabled = DEFAULT_ENABLED; }
++
++    /** Bounded cache cap MB, clamped [4, 64]. */
++    public static long cacheCapMb(long maxHeapMb) {
++        long cap = Math.round(maxHeapMb * CACHE_FRACTION);
++        return Math.max(4, Math.min(64, cap));
++    }
++    /** Clear world-keyed caches on unload/stop only when on. */
++    public static boolean clearOnUnload(boolean on, boolean worldUnloading) {
++        return on && worldUnloading;
++    }
++    /**
++     * Soak leak check: heap used grew from startMb to nowMb over
++     * hours (after warm-up). True = suspect leak, investigate.
++     */
++    public static boolean leakSuspect(long startMb, long nowMb, double hours) {
++        if (hours < 1.0) return false; // too short, GC noise
++        return (nowMb - startMb) / hours > LEAK_MB_PER_HOUR;
++    }
++}
+diff --git a/leaf-server/src/main/java/org/dreeam/leaf/alltheleaks/LeakGuardWiring.java b/leaf-server/src/main/java/org/dreeam/leaf/alltheleaks/LeakGuardWiring.java
+new file mode 100644
+index 0000000000..0000000000
+--- /dev/null
++++ b/leaf-server/src/main/java/org/dreeam/leaf/alltheleaks/LeakGuardWiring.java
+@@ -0,0 +1,62 @@
++// Patatas Leaf prototype — AllTheLeaks wiring glue (MIT idea, own
++// code). Pure Java, no NMS imports, default off = stock Leaf.
++// Registry of clear-on-unload/stop hooks + bounded pool policy +
++// soak sampler state. Wiring sites (draft patches/0008): Leaf
++// NodeEvaluatorCache return pool (unbounded deque per feature ->
++// cap when enabled), world-unload/server-stop clear hooks.
++package org.dreeam.leaf.alltheleaks;
++
++import java.util.List;
++import java.util.concurrent.CopyOnWriteArrayList;
++
++public final class LeakGuardWiring {
++    private LeakGuardWiring() {}
++
++    // --- clear hooks -------------------------------------------------
++    private static final List<Runnable> CLEAR_HOOKS = new CopyOnWriteArrayList<>();
++
++    /** Register a cache-clear hook (idempotent by identity). */
++    public static void registerClearHook(Runnable hook) {
++        if (hook != null && !CLEAR_HOOKS.contains(hook)) CLEAR_HOOKS.add(hook);
++    }
++
++    /** Fire hooks on world unload/stop; no-op when guard off. */
++    public static int onUnloadOrStop(boolean worldUnloading) {
++        if (!LeakGuardConfig.clearOnUnload(LeakGuardConfig.enabled(), worldUnloading)) return 0;
++        int fired = 0;
++        for (Runnable hook : CLEAR_HOOKS) {
++            try { hook.run(); fired++; } catch (Throwable ignored) { /* never break unload */ }
++        }
++        return fired;
++    }
++
++    // --- bounded pool policy ----------------------------------------
++    /** Max pooled objects per key: cap MB / approx entry KB, clamped. */
++    public static int poolCapPerKey(long maxHeapMb, long entryKb) {
++        if (entryKb < 1) throw new IllegalArgumentException("entryKb<1");
++        long cap = LeakGuardConfig.cacheCapMb(maxHeapMb) * 1024 / entryKb;
++        return (int) Math.max(8, Math.min(4096, cap));
++    }
++
++    /** Keep a returned pooled object only under cap (or guard off). */
++    public static boolean keepPooled(int currentSize, long maxHeapMb, long entryKb) {
++        if (!LeakGuardConfig.enabled()) return true; // stock: unbounded
++        return currentSize < poolCapPerKey(maxHeapMb, entryKb);
++    }
++
++    // --- soak sampler ------------------------------------------------
++    private static volatile long soakStartMb = -1;
++    private static volatile long soakStartMillis = 0;
++
++    /** Record post-warm-up baseline once; returns suspect verdict. */
++    public static boolean sampleSoak(long usedMb, long nowMillis) {
++        if (!LeakGuardConfig.enabled()) return false;
++        if (soakStartMb < 0) { soakStartMb = usedMb; soakStartMillis = nowMillis; return false; }
++        double hours = (nowMillis - soakStartMillis) / 3_600_000.0;
++        return LeakGuardConfig.leakSuspect(soakStartMb, usedMb, hours);
++    }
++
++    public static void resetForTests() {
++        CLEAR_HOOKS.clear(); soakStartMb = -1; soakStartMillis = 0;
++    }
++}
+diff --git a/leaf-server/src/main/java/org/dreeam/leaf/config/modules/opt/AllTheLeaksGuard.java b/leaf-server/src/main/java/org/dreeam/leaf/config/modules/opt/AllTheLeaksGuard.java
+new file mode 100644
+index 0000000000..0000000000
+--- /dev/null
++++ b/leaf-server/src/main/java/org/dreeam/leaf/config/modules/opt/AllTheLeaksGuard.java
+@@ -0,0 +1,27 @@
++package org.dreeam.leaf.config.modules.opt;
++
++import org.dreeam.leaf.config.ConfigModules;
++import org.dreeam.leaf.config.EnumConfigCategory;
++import org.dreeam.leaf.alltheleaks.LeakGuardConfig;
++
++// Patatas Leaf: AllTheLeaks (MIT upstream) vanilla-common guard.
++// Auto-discovered by LeafConfig scan. Default off. Mod/Forge fixes
++// n/a on Leaf; bounded-cache/clear-on-unload wiring gated by 24h soak.
++public class AllTheLeaksGuard extends ConfigModules {
++    public String getBasePath() {
++        return EnumConfigCategory.PERF.getBaseKeyName() + ".alltheleaks";
++    }
++    public static boolean enabled = false;
++    @Override
++    public void onLoaded() {
++        config.addCommentRegionBased(getBasePath(), """
++                AllTheLeaks guard (Patatas Leaf): bounded caches,
++                clear on world unload, soak leak detection.
++                Default off until 24h soak proves growth.""",
++            """
++                AllTheLeaks 守护 (Patatas Leaf)。
++                默认关闭，24小时浸泡测试证明增长后再开启.""");
++        enabled = config.getBoolean(getBasePath() + ".enabled", enabled);
++        LeakGuardConfig.setEnabled(enabled);
++    }
++}
+diff --git a/leaf-server/src/main/java/org/dreeam/leaf/async/path/NodeEvaluatorCache.java b/leaf-server/src/main/java/org/dreeam/leaf/async/path/NodeEvaluatorCache.java
+--- a/leaf-server/src/main/java/org/dreeam/leaf/async/path/NodeEvaluatorCache.java
++++ b/leaf-server/src/main/java/org/dreeam/leaf/async/path/NodeEvaluatorCache.java
+@@
+ import org.apache.commons.lang3.Validate;
++import org.dreeam.leaf.alltheleaks.LeakGuardWiring;
+ 
+ import java.util.ArrayDeque;
+@@
+     public static synchronized void returnNodeEvaluator(final NodeEvaluator nodeEvaluator) {
+         final NodeEvaluatorGenerator generator = NODE_EVALUATOR_TO_GENERATOR.remove(nodeEvaluator);
+         Validate.notNull(generator, "NodeEvaluator already returned");
+ 
+         final int feature = NodeEvaluatorFeatures.fromNodeEvaluator(nodeEvaluator);
+-        NODE_EVALUATORS.computeIfAbsent(feature, key -> new ArrayDeque<>()).offer(nodeEvaluator);
++        // Patatas start - AllTheLeaks guard (draft): cap pool per
++        // feature when enabled; stock unbounded when off.
++        final ArrayDeque<NodeEvaluator> pool =
++            NODE_EVALUATORS.computeIfAbsent(feature, key -> new ArrayDeque<>());
++        if (LeakGuardWiring.keepPooled(pool.size(),
++                Runtime.getRuntime().maxMemory() / (1024 * 1024), 64)) {
++            pool.offer(nodeEvaluator);
++        } // else drop for GC instead of retaining forever
++        // Patatas end - AllTheLeaks guard
+     }

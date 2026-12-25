@@ -2,7 +2,14 @@
 
 State: policy (`ModernFixConfig`) + glue (`ModernFixWiring`) prototyped
 and unit-tested, config module `ModernFixSubset` compiles into
-paperclip, default **off**. Not yet wired into Leaf startup/reload.
+paperclip, default **off**. Patch draft written 2026-12-25:
+`patches/0003-modernfix-subset.patch` (placeholder context, do not
+force-apply) + `scripts/apply-modernfix-nms.py` (Ferrite route:
+anchor-edit generated `MinecraftServer.java`, import +
+`onServerDone()` after Done log, idempotent, exit 2 + context dump
+on drift; mock-verified apply/idempotent/drift, tests green JDK 25
+at -Xmx700M). Workflow line not yet added — parent browser edit
+after the Ferrite line. Durable patch = 0316 at regen (verify).
 Gain est. boot −0–10%, RAM −0–5% (roadmap); drop if A/B <5%.
 
 ## Three hooks (only these — no client/model/mod-loader code)

@@ -81,3 +81,15 @@ ScalableLux (only with C2ME decision, format-compat proof first).
   verified vs real sampler; default = stock exactly.
 - Context-regen required on 26.1.2 (no generated NMS in VM).
   Drop if <2% Chunky pregen win or any parity mismatch.
+
+## Update 2026-12-25 ScalableLux patch draft
+- `patches/0005-scalablelux.patch` draft written: prototype sources
+  (config, LightFormatGate, new ParallelLightScheduler lane glue:
+  same chunk = same lane, neighbour updates re-queue to owner) +
+  config module as new files, light-engine wiring hunk schematic
+  (Moonrise queue internals not in VM, context-regen after
+  applyAllPatches, renumber after 0314).
+- ParallelLightTest green local JDK 25: serial vs 1/2/4/6/8 lanes
+  byte-identical synthetic grid; ScalableLuxTest re-run green.
+- NOT applied/boot-tested, default off, format gate + flag-on world
+  loads-stock proof required before any enable. Gain unclaimed.

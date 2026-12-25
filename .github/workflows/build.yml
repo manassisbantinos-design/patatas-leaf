@@ -17,13 +17,8 @@ jobs:
         with:
           distribution: zulu
           java-version: "25"
-      - name: Compile + run FastMap unit test (no Leaf needed)
-        run: |
-          mkdir -p out
-          javac -d out $(find prototype/src -name '*.java' ! -name 'KryptonFlushHandler*.java')
-          java -cp out org.dreeam.leaf.ferrite.FastMapTest
-          java -cp out org.dreeam.leaf.threadtweak.ThreadTweakTest
-          java -cp out org.dreeam.leaf.noisium.NoisiumTest
+      - name: Run prototype tests (17 tests gate, no Leaf needed)
+        run: bash scripts/run-prototype-tests.sh
   leaf-build:
     runs-on: ubuntu-latest
     timeout-minutes: 120

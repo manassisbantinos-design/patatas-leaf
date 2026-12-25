@@ -1,6 +1,8 @@
 package org.dreeam.leaf.ferrite;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -48,22 +50,39 @@ public final class FastMapHooks {
         if (states.isEmpty()) {
             throw new IllegalArgumentException("no states");
         }
+        // Fail before wiring anything if the count cannot fill the map:
+        // neighbour tables are already skipped at this point, so a
+        // half-wired block would crash on first with() in game.
+        int expected = FastMap.totalStates(sizes);
+        if (states.size() != expected) {
+            throw new IllegalArgumentException(
+                "states " + states.size() + " != product(sizes) " + expected);
+        }
+        // Snapshot: callers pass live views (Map.values(), ImmutableList).
+        List<S> snapshot = new ArrayList<>(states);
         FastMap.Builder<S> builder = FastMap.builder(sizes);
-        int[] indices = new int[states.size()];
-        int i = 0;
-        for (S state : states) {
+        int[] indices = new int[snapshot.size()];
+        for (int i = 0; i < snapshot.size(); i++) {
+            S state = Objects.requireNonNull(snapshot.get(i), "state " + i);
             int[] coords = new int[sizes.length];
             for (int p = 0; p < sizes.length; p++) {
                 coords[p] = valueIndex.valueIndex(state, p);
             }
-            indices[i++] = FastMap.indexOf(coords, sizes);
+            // indexOf range-checks every coord: a wrong
+            // getInternalIndex mapping fails loud here, at boot.
+            indices[i] = FastMap.indexOf(coords, sizes);
             builder.put(coords, state);
         }
+        // Builder completeness + duplicate rejection already prove
+        // neighbour correctness given correct coords; validateComplete()
+        // is O(states*sum(sizes)) and stays a dev/test check, not boot.
         FastMap<S> map = builder.build();
-        map.validateComplete();
-        i = 0;
-        for (S state : states) {
-            setter.setFastMap(state, map, indices[i++]);
+        map.validateNoHoles();
+        // Setter must be plain field writes (patatasFastMap/patatasIndex)
+        // that cannot throw: there is no generic rollback once wiring
+        // starts, and vanilla neighbours were skipped.
+        for (int i = 0; i < snapshot.size(); i++) {
+            setter.setFastMap(snapshot.get(i), map, indices[i]);
         }
         return map;
     }

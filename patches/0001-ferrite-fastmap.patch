@@ -9,9 +9,10 @@ neighbour Table per state. Config flag performance.ferrite-fastmap,
 default false = vanilla path unchanged (A/B + rollback).
 
 STATUS / HOW TO APPLY (read before applying):
-- NOT applied, NOT built, NOT boot-tested. No JDK 25 / applyPatches
-  was available when this was written; Java was mirror-tested in
-  Python only (scripts/mirror_test.py).
+- NMS hunks NOT applied yet. Ferrite sources (FastMap/FastMapHooks/
+  FerriteConfig) compile+unit-test green on local JDK 25 and inside
+  the CI paperclip (Leaf run #8), which boot-tested Done in the VM
+  at -Xmx700M with the hook inactive (flag default off).
 - This single file mixes two paperweight roots for transport:
   (a) leaf-server/src/main/java/org/dreeam/leaf/ferrite/*.java are
       plain Leaf server sources: copy them into the Leaf tree as-is.
@@ -22,11 +23,20 @@ STATUS / HOW TO APPLY (read before applying):
       CONTEXT-REGEN REQUIRED: run ./gradlew applyPatches on JDK 25,
       edit the generated StateHolder/StateDefinition, then regenerate
       this patch with the paperweight rebuild task. Do not force-apply.
-- Config wiring still needed: call
-  FerriteConfig.setFastMapEnabled(<leaf config value>) from the Leaf
-  config loader for performance.ferrite-fastmap (default false), and
-  add the key to the shipped Leaf config file. Exact class/file TBD
-  after applyPatches.
+- Config wiring done: integration/FerriteFastMap.java (Leaf config
+  module, performance.ferrite-fastmap.enabled, default false) calls
+  FerriteConfig.setFastMapEnabled. Construction is gated earlier by
+  -Dpatatas.ferrite-fastmap=true (StateDefinitions build during
+  registry bootstrap, before config modules load); the app/start
+  script must set it from the same config value.
+- Call sites (FerriteCore 26.1 mixin points, verified against
+  upstream mixins): createMultiPropertyStates replaces the
+  states.forEach neighbour-population with patatasInitFastMap(
+  states.values()); createSinglePropertyStates calls
+  patatasInitFastMap(states) after ImmutableList build and skips
+  initializeNeighbors. Singleton (0-property) states keep vanilla
+  neighbours. Vanilla still allocates transient S[][] neighbour
+  arrays during construction; the saving is retained RAM only.
 - Verify before any claim: every-blockstate neighbour round-trip,
   world load/save identical, A/B idle RSS/heap/TPS flag on/off
   (scripts/benchmark-ab.sh, BENCHMARK.md).

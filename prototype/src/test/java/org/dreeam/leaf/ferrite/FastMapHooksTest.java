@@ -56,6 +56,50 @@ public final class FastMapHooksTest {
         } catch (IllegalStateException expected) {
             // ok
         }
+        // single property (createSinglePropertyStates path)
+        List<FakeState> singleProp = new ArrayList<>();
+        for (int v = 0; v < 4; v++) singleProp.add(new FakeState(v));
+        FastMapHooks.initialize(singleProp, new int[]{4},
+            (s, p) -> s.coords[p],
+            (s, map, index) -> { s.map = map; s.index = index; });
+        for (FakeState s : singleProp) {
+            if (s.with(0, s.coords[0]) != s)
+                throw new AssertionError("same-value identity");
+            if (s.with(0, (s.coords[0] + 1) % 4).coords[0]
+                    != (s.coords[0] + 1) % 4)
+                throw new AssertionError("single-prop neighbour");
+        }
+        // missing state: count mismatch must fail before any wiring
+        FakeState unwired = new FakeState(0);
+        try {
+            FastMapHooks.initialize(List.of(unwired), new int[]{2},
+                (s, p) -> s.coords[p],
+                (s, map, index) -> { s.map = map; s.index = index; });
+            throw new AssertionError("missing not rejected");
+        } catch (IllegalArgumentException expected) {
+            if (unwired.map != null) throw new AssertionError("wired on failure");
+        }
+        // out-of-range valueIndex (wrong getInternalIndex mapping)
+        try {
+            FastMapHooks.initialize(
+                List.of(new FakeState(0), new FakeState(2)), new int[]{2},
+                (s, p) -> s.coords[p], (s, m, i) -> {});
+            throw new AssertionError("out-of-range not rejected");
+        } catch (IndexOutOfBoundsException expected) {
+            // ok
+        }
+        // construction gate: sysprop on, config off -> enabled; both off -> off
+        FerriteConfig.resetForTests();
+        System.clearProperty("patatas.ferrite-fastmap");
+        if (FastMapHooks.constructionEnabled())
+            throw new AssertionError("gate should default off");
+        System.setProperty("patatas.ferrite-fastmap", "true");
+        try {
+            if (!FastMapHooks.constructionEnabled())
+                throw new AssertionError("sysprop gate");
+        } finally {
+            System.clearProperty("patatas.ferrite-fastmap");
+        }
         System.out.println("FastMapHooksTest OK");
     }
 }

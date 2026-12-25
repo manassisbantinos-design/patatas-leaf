@@ -16,6 +16,10 @@ sources with stable upstream context (verified ver/26.1.2):
      NORM-1 -> BACKGROUND (MIN+1) only when enabled AND
      android-priorities (same gate as patches/0007; default off =
      stock exactly).
+  3. Same method, diagnostic only: one info log per executor build
+     with effective enabled/workers/cores/pool/priority/virtual
+     values (virtual=true = pool/priority bypassed), to settle
+     config-load timing from a boot log. No behaviour change.
 
 Fail-loud: anchor drift -> exit 2 + core-wiring-context.txt.
 Idempotent via PER-EDIT markers (core wiring:<id>): a file with one
@@ -68,6 +72,33 @@ EDITS = [
             "                    ret.setPriority(org.dreeam.leaf.config.modules.opt.ThreadTweak.enabled && org.dreeam.leaf.config.modules.opt.ThreadTweak.androidPriorities"
             " ? org.dreeam.leaf.threadtweak.AndroidThreadPriority.javaPriority(org.dreeam.leaf.threadtweak.AndroidThreadPriority.Role.BACKGROUND)"
             " : Thread.NORM_PRIORITY - 1); // " + marker("threadtweak-priority")
+        ),
+    },
+    {
+        # Diagnostic only, no behaviour change: one info line per
+        # executor build (normally once at boot) with the EFFECTIVE
+        # values at build time. This settles config-load timing (pool
+        # is sized once here, priority is re-read per new thread) and
+        # makes the virtual-thread bypass visible: virtual=true means
+        # the logged pool/priority are NOT applied. Expressions mirror
+        # the pool/priority edits above; keep them in sync. Anchored
+        # at method start so it also applies cleanly on a tree wired
+        # by the previous 3-edit version. Default-off: stock values
+        # logged, pool/priority untouched.
+        "id": "threadtweak-effective-log",
+        "file": "org/dreeam/leaf/async/ExecutorFactory.java",
+        # Anchor spans the next line too: the signature alone survives
+        # in the replacement, which would break idempotent skip
+        # (marker=1 and anchor=1 reads as drift).
+        "anchor": "    public static ExecutorService buildFoliaAsyncSchedulerExecutor() {\n        // Leaf start - Virtual thread support for folia async scheduler",
+        "replace": (
+            "    public static ExecutorService buildFoliaAsyncSchedulerExecutor() { // " + marker("threadtweak-effective-log") + "\n"
+            "        LoggerFactory.getLogger(\"PatatasLeaf\").info(\"ThreadTweak effective at Folia async executor build: enabled={}, androidPriorities={}, configuredWorkers={}, cores={}, poolCoreSize={}, threadPriority={}, virtualThreads={} (virtual=true bypasses pool/priority)\",\n"
+            "            org.dreeam.leaf.config.modules.opt.ThreadTweak.enabled, org.dreeam.leaf.config.modules.opt.ThreadTweak.androidPriorities, org.dreeam.leaf.config.modules.opt.ThreadTweak.workers, Runtime.getRuntime().availableProcessors(),\n"
+            "            org.dreeam.leaf.config.modules.opt.ThreadTweak.enabled ? org.dreeam.leaf.threadtweak.ThreadTweakConfig.workers(Runtime.getRuntime().availableProcessors(), org.dreeam.leaf.config.modules.opt.ThreadTweak.workers) : Math.max(4, Runtime.getRuntime().availableProcessors() / 2),\n"
+            "            org.dreeam.leaf.config.modules.opt.ThreadTweak.enabled && org.dreeam.leaf.config.modules.opt.ThreadTweak.androidPriorities ? org.dreeam.leaf.threadtweak.AndroidThreadPriority.javaPriority(org.dreeam.leaf.threadtweak.AndroidThreadPriority.Role.BACKGROUND) : Thread.NORM_PRIORITY - 1,\n"
+            "            org.dreeam.leaf.config.modules.opt.VirtualThreadSupport.foliaAsyncScheduler);\n"
+            "        // Leaf start - Virtual thread support for folia async scheduler"
         ),
     },
 ]

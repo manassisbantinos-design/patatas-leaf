@@ -16,6 +16,7 @@ import io.netty.buffer.ByteBuf;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.ChannelPromise;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -138,12 +139,24 @@ public final class KryptonFlushHandler extends ChannelDuplexHandler {
         if (delay < 0) {
             return;
         }
-        timer = ctx.executor().schedule(() -> {
-            if (consolidator.onTimer()
+        try {
+            timer = ctx.executor().schedule(() -> {
+                if (consolidator.onTimer()
+                        == KryptonFlushConsolidator.Decision.FLUSH) {
+                    ctx.flush();
+                }
+            }, delay, TimeUnit.NANOSECONDS);
+        } catch (RejectedExecutionException e) {
+            // EventLoop shutting down (e.g. disconnect/close racing
+            // the HOLD write, which is already queued): no timer
+            // will ever fire, so flush held bytes now instead of
+            // stranding them and throwing out of write().
+            timer = null;
+            if (consolidator.onChannelInactive()
                     == KryptonFlushConsolidator.Decision.FLUSH) {
                 ctx.flush();
             }
-        }, delay, TimeUnit.NANOSECONDS);
+        }
     }
 
     private void cancelTimer() {

@@ -10,11 +10,14 @@
 # Usage: ferrite-ab.sh [--runs 3] [--heap 700M|dynamic] [--idle-seconds 30]
 #        [--server-dir DIR] [--jar PATH] [--out CSV] [--dry-run]
 # Gate: idle RSS median on <= off-20MB, boot median <= off+5%, TPS 20.
+# RAM guard: real runs abort if MemAvailable <1500MB (dry-run exempt).
+# Work dirs go on disk under bench-tmp/, NOT /tmp (tmpfs = RAM-backed).
 set -euo pipefail
-RUNS=3; HEAP=700M; IDLE=30; DRY=0
+RUNS=3; HEAP=700M; IDLE=30; DRY=0; MIN_AVAIL_MB=1500
 SERVER_DIR="$HOME/workspace/patatas-leaf-test"
 JAR="$HOME/workspace/patatas-leaf-ci29/leaf-upstream/leaf-server/build/libs/leaf-paperclip-26.1.2.local-SNAPSHOT.jar"
 OUT="$HOME/workspace/goals/patatas-leaf-java-fork/hidden_files/benchmark-ferrite-ab-ci29.csv"
+TMP_PARENT="$HOME/workspace/goals/patatas-leaf-java-fork/hidden_files/bench-tmp"
 JAVA_BIN="$(ls "$HOME"/workspace/tools/jdk-*/bin/java 2>/dev/null | head -1)"
 while [ $# -gt 0 ]; do case "$1" in
   --runs) RUNS="$2"; shift 2;; --heap) HEAP="$2"; shift 2;;
@@ -24,18 +27,25 @@ while [ $# -gt 0 ]; do case "$1" in
 # Resolve dynamic ONCE so off/on share identical heap (A/B validity).
 if [ "$HEAP" = dynamic ]; then
   HEAP="$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)M"; fi
+# Jar/server checks first: a missing jar must fail loud even on a
+# RAM-starved VM, never be masked by the RAM guard below.
 [ -d "$SERVER_DIR/cache" ] || { echo "no cache in $SERVER_DIR" >&2; exit 2; }
 [ -f "$JAR" ] || { echo "jar missing: $JAR" >&2; exit 2; }
-echo "plan: runs/cond=$RUNS heap=$HEAP idle=${IDLE}s jar=$JAR out=$OUT"
-[ "$DRY" = 1 ] && exit 0
+echo "plan: runs/cond=$RUNS heap=$HEAP idle=${IDLE}s jar=$JAR out=$OUT tmp=$TMP_PARENT"
+AVAIL=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
+if [ "$DRY" = 1 ]; then
+  echo "dry-run: no boot; RAM guard exempt (MemAvailable ${AVAIL}MB, real run needs >=${MIN_AVAIL_MB}MB)"
+  exit 0
+fi
 [ -n "$JAVA_BIN" ] && [ -x "$JAVA_BIN" ] || { echo "java missing: '$JAVA_BIN'" >&2; exit 2; }
 INVALID_RUNS=0
-# Refuse to boot into a RAM-starved VM (other agents): numbers would lie.
-AVAIL=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
+# Refuse to boot into a RAM-starved VM (other agents): numbers would lie
+# and RSS would swap/OOM. Floor is 1500MB even for a 700M heap.
 HEAP_MB=${HEAP%M}
-if [ "$AVAIL" -lt "$HEAP_MB" ]; then
-  echo "ABORT: MemAvailable ${AVAIL}MB < heap ${HEAP_MB}MB; retry when quiet" >&2; exit 3; fi
-mkdir -p "$(dirname "$OUT")"
+NEED_MB=$MIN_AVAIL_MB; [ "$HEAP_MB" -gt "$NEED_MB" ] && NEED_MB=$HEAP_MB
+if [ "$AVAIL" -lt "$NEED_MB" ]; then
+  echo "ABORT: MemAvailable ${AVAIL}MB < ${NEED_MB}MB (min ${MIN_AVAIL_MB}MB, heap ${HEAP_MB}MB); retry when quiet" >&2; exit 3; fi
+mkdir -p "$(dirname "$OUT")" "$TMP_PARENT"
 [ -f "$OUT" ] || echo "timestamp,order,condition,heap,boot_s,peak_rss_kb,idle_rss_kb,engage_log,tps" > "$OUT"
 rss_tree() { ps -eo pid=,ppid=,rss= | awk -v r="$1" '{p[$1]=$2;s[$1]=$3}END{t=0;q[1]=r;n=1;for(i=1;i<=n;i++){t+=s[q[i]];for(x in p)if(p[x]==q[i])q[++n]=x}print t}'; }
 set_ferrite() { # $1=work $2=true|false ; scoped to ferrite-fastmap block only
@@ -49,7 +59,8 @@ PY
 }
 run_once() { # $1=order $2=off|on
   local work log fifo pid start boot="" peak=0 idle_rss=0 waited=0 flags=""
-  work="$(mktemp -d /tmp/ferrite-ab.XXXXXX)"; log="$work/boot.log"; fifo="$work/fifo"
+  mkdir -p "$TMP_PARENT"
+  work="$(mktemp -d "$TMP_PARENT/ferrite-ab.XXXXXX")"; log="$work/boot.log"; fifo="$work/fifo"
   cp -a "$SERVER_DIR/." "$work/"; echo "eula=true" > "$work/eula.txt"; mkfifo "$fifo"
   if [ "$2" = on ]; then set_ferrite "$work" true; flags="-Dpatatas.ferrite-fastmap=true";
   else set_ferrite "$work" false; fi

@@ -98,3 +98,29 @@ to be the bottleneck on the phone.
   benchmarks on the phone.
 - Per-version rebase cost counts against the boost: a patch
   that cannot be rebased in days gets dropped, not force-kept.
+
+## Added 2026-12-25 (batch 2): ScalableLux, Noisium, ThreadTweak, AllTheLeaks, ImmediatelyFast, GC
+
+| # | Boost | Server relevance | Already in Leaf/Paper? | Licence | Port difficulty / time est. | Gain est. (phone) | Verdict |
+|---|---|---|---|---|---|---|---|
+| 0005 | ScalableLux (lighting) | High during chunk gen/exploration | **Mostly**: Paper/Leaf light engine is Starlight-derived (Spottedleaf); ScalableLux is Starlight + parallel light updates | LGPL-3.0-only | High / 3–6 wks for parallel-light delta | Chunk gen +0–30% est. if parallel lighting beats current; idle ~0 | Audit first; only parallel light updates are the delta, light-data format risk |
+| 0006 | Noisium (worldgen noise) | Medium: new-chunk generation only | No direct equivalent; small targeted optimisations | LGPL-3.0 | Low–medium / 1–2 wks (few mixins, parity-tested) | Worldgen +1–5% est. overall (upstream claims up to ~20–30% on optimised methods, ~1.25% per-thread best case in legacy notes — conflicting, measure) | Good small patch; seed-parity test mandatory |
+| 0007 | ThreadTweak (thread counts/priorities) | Low–medium: scheduling knobs | Partly: app already caps cores (7/8), Leaf executor sizing exists | MIT | Low / days (config surface, no engine rewrite) | TPS +0–5% est., system-specific; can also hurt | Cheap config patch, benchmark-gated, default = current behaviour |
+| 0008 | AllTheLeaks (memory leak fixes) | Low on Leaf: fixes target (Neo)Forge + specific mods | Mostly n/a: Leaf has no Forge mod leaks; vanilla-common fixes only | MIT | Low audit / days; per-fix patches only | RAM stability over days, ~0 short-term | Audit vanilla-common fixes only; skip mod-specific ones |
+| — | ImmediatelyFast | **None server-side**: client immediate-mode rendering (entities/text/HUD/maps), server unsupported upstream | n/a | LGPL-3.0 | n/a | 0 on server | **Skip for Leaf fork.** Recommend to players' clients only; never bundle server-side |
+| — | JVM GC tuning | High: pause time + RAM return on 4 GB phone | App already sets G1 flags/CDS (0.3.2) | n/a (HotSpot flags) | Low / days of A/B | MSPT spikes −, TPS +0–5% est. | Lives in patatas-java docs/GC-TUNING.md + app defaults, benchmark-gated |
+
+Notes:
+- ScalableLux + C2ME are the same RelativityMC stack; if C2ME
+  (0004) is ever attempted, ScalableLux parallel lighting is its
+  natural pair — but both overlap Leaf's Moonrise/Starlight
+  lineage, so audit-before-port applies twice.
+- Noisium upstream is archived; maintained fork (NoisiumForked)
+  targets newer versions. Port from the maintained fork, LGPL
+  attribution, and prove 1:1 worldgen parity on fixed seeds
+  before/after (same seed = same chunks hash).
+- ThreadTweak on Android: Java thread priorities map weakly to
+  Linux nice levels and Android cgroups may override; measure on
+  the Kirin 710 phone, do not assume desktop results transfer.
+- AllTheLeaks value is long-uptime RAM stability; our soak test
+  (24 h) is where a vanilla-common leak fix would prove itself.

@@ -56,3 +56,8 @@
 - [ ] 0003 ModernFix server subset only (modpack/client wins don't transfer)
 - [ ] 0004 C2ME chunk multithread last: overlaps Moonrise, highest risk,
       4-10+ wks est., only if chunk gen proven phone bottleneck
+- [ ] 0005 ScalableLux parallel-light delta audit (Starlight already in Paper/Leaf)
+- [ ] 0006 Noisium worldgen patch + seed-parity test
+- [ ] 0007 ThreadTweak-style executor/priority config (default unchanged)
+- [ ] 0008 AllTheLeaks vanilla-common leak audit only
+- [x] ImmediatelyFast assessed: client-only rendering, skipped server-side

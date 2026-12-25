@@ -49,3 +49,10 @@
 - [ ] Every-blockstate round-trip + world save/load identical
 - [ ] A/B benchmark flag on/off (BENCHMARK.md criteria)
 - [ ] Manassis approval: GitHub repo + push (nothing published yet)
+
+## Boost queue beyond Ferrite (2026-12-25, see BOOST-ROADMAP.md)
+- [ ] Lithium audit: 18 patches already in Leaf; port only proven gaps
+- [ ] 0002 Krypton network delta (Paper already carries much of it)
+- [ ] 0003 ModernFix server subset only (modpack/client wins don't transfer)
+- [ ] 0004 C2ME chunk multithread last: overlaps Moonrise, highest risk,
+      4-10+ wks est., only if chunk gen proven phone bottleneck

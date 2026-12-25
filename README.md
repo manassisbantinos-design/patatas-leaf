@@ -63,3 +63,12 @@ Full assessment (what to port, expected gain, risks, time):
   `--dry-run` verified; no benchmark has been run.
 - Blockers unchanged: no JDK 25 here, no GitHub repo/push approval,
   nothing published, no jar in the PatatasMC app.
+
+## Boost roadmap (2026-12-25)
+Goal: Leaf fork better than stock, boosts inside the fork:
+Lithium (18 patches already in Leaf — audit first), FerriteCore
+FastMap (0001, prototype), Krypton network (0002), ModernFix
+startup/RAM subset (0003), C2ME chunk multithread (0004, last,
+hardest). Honest per-boost assessment, licences, gain estimates
+and risks: `BOOST-ROADMAP.md`. No mod jars in plugins/, nothing
+faked; each patch config-flagged and benchmark-gated.

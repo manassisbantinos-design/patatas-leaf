@@ -592,73 +592,75 @@ index 0000000000..0000000000
 +}
 
 diff --git a/net/minecraft/world/level/block/state/StateHolder.java b/net/minecraft/world/level/block/state/StateHolder.java
-index 0000000000..0000000000 100644
 --- a/net/minecraft/world/level/block/state/StateHolder.java
 +++ b/net/minecraft/world/level/block/state/StateHolder.java
-@@ -1,2 +1,8 @@ StateHolder fields
- CONTEXT-REGEN-REQUIRED: replace with exact lines from applyPatches output (JDK 25) // class fields area
-+// PatatasLeaf start - Ferrite FastMap (prototype, unverified)
-+// Set once by StateDefinition when performance.ferrite-fastmap is on;
-+// null/-1 = vanilla neighbour-Table path, unchanged.
-+public int patatasIndex = -1;
-+public org.dreeam.leaf.ferrite.FastMap<S> patatasFastMap;
-+// PatatasLeaf end
- CONTEXT-REGEN-REQUIRED: replace with exact lines from applyPatches output (JDK 25) // existing fields
+@@ StateHolder fields (context-regen after applyPatches) @@
++    // PatatasLeaf start - Ferrite FastMap
++    // Shared per-block map + own index; null/-1 = vanilla neighbours.
++    public org.dreeam.leaf.ferrite.FastMap<S> patatasFastMap;
++    public int patatasIndex = -1;
++    // PatatasLeaf end
 
-diff --git a/net/minecraft/world/level/block/state/StateHolder.java b/net/minecraft/world/level/block/state/StateHolder.java
-index 0000000000..0000000000 100644
---- a/net/minecraft/world/level/block/state/StateHolder.java
-+++ b/net/minecraft/world/level/block/state/StateHolder.java
-@@ -1,2 +1,14 @@ StateHolder.with
- CONTEXT-REGEN-REQUIRED: replace with exact lines from applyPatches output (JDK 25) // with(Property, Comparable) body, before vanilla Table lookup
-+// PatatasLeaf start - Ferrite FastMap (prototype, unverified)
-+if (this.patatasFastMap != null) {
-+    // TODO(applyPatches): property index in StateDefinition order;
-+    // cache it (e.g. IdentityHashMap<Property<?>, Integer> on the
-+    // definition) instead of scanning per call.
-+    int propertyIndex = patatasPropertyIndex(property);
-+    int valueIndex = org.dreeam.leaf.ferrite.FastMap.valueIndex(
-+        property.getPossibleValues(), value);
-+    return this.patatasFastMap.neighbour(
-+        this.patatasIndex, propertyIndex, valueIndex);
-+}
-+// PatatasLeaf end
- CONTEXT-REGEN-REQUIRED: replace with exact lines from applyPatches output (JDK 25) // vanilla neighbour Table lookup follows, unchanged
+@@ StateHolder.setValueInternal(Property<T>, int, V) @@
+     private <T extends Comparable<T>, V extends T> S setValueInternal(Property<T> property, int propertyIndex, V value) {
+         int valueIndex = property.getInternalIndex(value);
+         if (valueIndex < 0) {
+             throw new IllegalArgumentException("Cannot set property " + property + " to " + value + " on " + this.owner + ", it is not an allowed value");
++        // PatatasLeaf start - Ferrite FastMap
++        } else if (this.patatasFastMap != null) {
++            return this.patatasFastMap.neighbour(this.patatasIndex, propertyIndex, valueIndex);
++        // PatatasLeaf end
+         } else {
+             return this.neighbors[propertyIndex][valueIndex]; // vanilla, exact line context-regen
+         }
+     }
+
+@@ StateHolder.initializeNeighbors(S[][]) @@
+     void initializeNeighbors(S[][] neighbors) {
++        // PatatasLeaf start - Ferrite FastMap: skip neighbour table
++        // (that skip is the RAM saving) when FastMap will be wired by
++        // StateDefinition; singleton states keep vanilla behaviour.
++        if (org.dreeam.leaf.ferrite.FastMapHooks.constructionEnabled()
++                && !this.isSingletonState()) {
++            return;
++        }
++        // PatatasLeaf end
+         this.neighbors = neighbors; // vanilla, exact line context-regen
+     }
 
 diff --git a/net/minecraft/world/level/block/state/StateDefinition.java b/net/minecraft/world/level/block/state/StateDefinition.java
-index 0000000000..0000000000 100644
 --- a/net/minecraft/world/level/block/state/StateDefinition.java
 +++ b/net/minecraft/world/level/block/state/StateDefinition.java
-@@ -1,2 +1,32 @@ StateDefinition build FastMap
- CONTEXT-REGEN-REQUIRED: replace with exact lines from applyPatches output (JDK 25) // after all states created, where neighbour tables are populated
-+// PatatasLeaf start - Ferrite FastMap (prototype, unverified)
-+if (org.dreeam.leaf.ferrite.FerriteConfig.fastMapEnabled()) {
-+    // TODO(applyPatches): exact field/method names for the ordered
-+    // property list and each state's property values.
-+    java.util.List<java.util.List<?>> possibleValues = this.properties.stream()
-+        .map(p -> (java.util.List<?>) p.getPossibleValues())
-+        .collect(java.util.stream.Collectors.toList());
-+    org.dreeam.leaf.ferrite.FastMap.Builder<S> builder =
-+        org.dreeam.leaf.ferrite.FastMap.builder(
-+            org.dreeam.leaf.ferrite.FastMap.sizesOf(possibleValues));
-+    for (S state : this.states) {
-+        // values in the same property order as possibleValues
-+        java.util.List<?> values = patatasValuesOf(state); // TODO
-+        int[] coords = org.dreeam.leaf.ferrite.FastMap
-+            .coordsForValues(possibleValues, values);
-+        builder.put(coords, state); // duplicate/missing = boot failure
-+        state.patatasIndex = org.dreeam.leaf.ferrite.FastMap
-+            .indexOf(coords, org.dreeam.leaf.ferrite.FastMap.sizesOf(possibleValues));
+@@ StateDefinition.createMultiPropertyStates / createSinglePropertyStates @@
++    // PatatasLeaf start - Ferrite FastMap
++    // Call INSTEAD of the vanilla neighbour-population forEach in
++    // createMultiPropertyStates, and after ImmutableList build in
++    // createSinglePropertyStates (FerriteCore 26.1 mixin points).
++    // propertyKeys order = propertyIndex order in setValueInternal.
++    private static <O, S extends StateHolder<O, S>> void patatasInitFastMap(
++            java.util.Collection<S> states) {
++        if (!org.dreeam.leaf.ferrite.FastMapHooks.constructionEnabled()
++                || states.isEmpty()) {
++            return; // vanilla neighbours already populated
++        }
++        S some = states.iterator().next();
++        Property<?>[] keys = some.propertyKeys; // exact field context-regen
++        int[] sizes = new int[keys.length];
++        for (int p = 0; p < keys.length; p++) {
++            sizes[p] = keys[p].getPossibleValues().size();
++        }
++        org.dreeam.leaf.ferrite.FastMapHooks.initialize(states, sizes,
++            (state, p) -> patatasValueIndex(state, keys[p]),
++            (state, map, index) -> {
++                state.patatasFastMap = map;
++                state.patatasIndex = index;
++            });
 +    }
-+    org.dreeam.leaf.ferrite.FastMap<S> fastMap = builder.build();
-+    fastMap.validateComplete(); // TODO: gate behind dev flag if boot cost matters
-+    for (S state : this.states) {
-+        state.patatasFastMap = fastMap;
++
++    @SuppressWarnings("unchecked")
++    private static <O, S extends StateHolder<O, S>, T extends Comparable<T>>
++    int patatasValueIndex(S state, Property<?> property) {
++        Property<T> prop = (Property<T>) property;
++        return prop.getInternalIndex(state.getValue(prop));
 +    }
-+    // TODO(applyPatches): skip vanilla neighbour-Table population
-+    // in this branch only; that skip is the actual RAM saving.
-+} else {
-+    // vanilla neighbour-table population, unchanged
-+}
-+// PatatasLeaf end
- CONTEXT-REGEN-REQUIRED: replace with exact lines from applyPatches output (JDK 25) // end of state/neighbour construction
++    // PatatasLeaf end

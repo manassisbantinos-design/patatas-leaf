@@ -1,7 +1,9 @@
 # Ferrite FastMap -> Leaf: patch design (prototype, not built)
 
-Status 2026-12-25: design + skeleton only. No fork built, no jar,
-app 0.3.2 unchanged, Ferrite not faked on Leaf.
+Status 2026-12-25: FastMap+FerriteConfig+FastMapHooks compile/test
+ green local JDK 25 + CI paperclip builds with sources inside.
+ NMS hook patch signature-accurate, exact context regen pending
+ applyPatches. Ferrite not yet active in game (flag default off).
 Upstream reference (text only): Leaf `ver/26.1.2`
 (mcVersion/apiVersion 26.1.2, paperCommit
 76d2ac758cb3abe75aceefa88207443768f585c6), FerriteCore `26.1`
@@ -50,8 +52,8 @@ compiled, not a patch. Real patch needs generated NMS sources
 (paperweight applyPatches) which needs JDK 25 + network.
 
 ## Blockers in this VM (verified 2026-12-25)
-- No java/javac on PATH; Leaf 26.1.2 needs JDK 25 + Gradle wrapper
-  + Mojang/Paper dependency downloads (GBs).
+- JDK 25 now local (~/workspace/tools/jdk-25.0.5.1+2); applyPatches
+  still needs Gradle/Mojang/Paper downloads + RAM (VM 7.8GB mostly used).
 - Upstream checkouts are reference text only (execution-risk).
 - Next step: CI/normal machine with JDK 25:
   `./gradlew applyPatches` then implement FastMap + patches,

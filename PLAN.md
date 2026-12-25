@@ -39,13 +39,18 @@
 - [x] FastMap + FerriteConfig hardened (builder, helpers, estimate,
       config parse) in `prototype/`
 - [x] Tests expanded (large/overflow/round-trip/memory/config);
-      Python mirror-test green, Java compile pending CI JDK 25
+      Python mirror-test green, Java compile+tests green local JDK 25.0.5.1 (FastMap 62179 checks, FastMapHooks/ThreadTweak/Noisium OK) + CI
 - [x] Patch draft -> `patches/0001-ferrite-fastmap.patch`
       (new files apply-verified; NMS context regen still required)
 - [x] `scripts/benchmark-ab.sh` written (dry-run only; heap/TPS
       capture TODO-VERIFY on first real jar)
-- [ ] JDK 25 session: applyPatches, regenerate NMS context, wire
-      config loader, createPaperclipJar, boot test world
+- [x] FastMapHooks glue (NMS-free, unit-tested) + signature-accurate
+      StateHolder/StateDefinition patch hunks (Ferrite 26.1 mixin points:
+      setValueInternal/initializeNeighbors/createMulti+SinglePropertyStates)
+- [ ] applyPatches session: regenerate exact NMS context, apply 0315
+      feature patch, createPaperclipJar, boot test world
+- [ ] Early-boot gate: -Dpatatas.ferrite-fastmap=true (StateDefinitions
+      build before Leaf config loads; config flag alone is too late)
 - [ ] Every-blockstate round-trip + world save/load identical
 - [ ] A/B benchmark flag on/off (BENCHMARK.md criteria)
 - [x] Manassis full authorization + GitHub repo/push/CI (2026-12-25)

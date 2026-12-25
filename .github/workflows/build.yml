@@ -22,6 +22,8 @@ jobs:
           mkdir -p out
           javac -d out $(find prototype/src -name '*.java')
           java -cp out org.dreeam.leaf.ferrite.FastMapTest
+          java -cp out org.dreeam.leaf.threadtweak.ThreadTweakTest
+          java -cp out org.dreeam.leaf.noisium.NoisiumTest
   leaf-build:
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -45,6 +47,7 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew applyAllPatches --stacktrace --no-daemon 2>&1 | tee ../leaf-build.log
+          bash ../scripts/integrate-into-leaf.sh .
           ./gradlew createPaperclipJar --stacktrace --no-daemon 2>&1 | tee -a ../leaf-build.log
       - name: Checksum
         run: sha256sum leaf-upstream/leaf-server/build/libs/*.jar | tee leaf.sha256

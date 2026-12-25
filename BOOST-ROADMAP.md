@@ -1,4 +1,4 @@
-# Patatas Leaf boost roadmap — better than stock Leaf (2026-12-25)
+# Patatas Leaf fork — boost roadmap, all boosts inside one fork (2026-12-25)
 
 Goal (Manassis): a Leaf fork improved over stock Leaf, with the
 boosts inside the fork — not Fabric, not mod jars in `plugins/`.

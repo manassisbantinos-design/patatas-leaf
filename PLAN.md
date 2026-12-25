@@ -1,4 +1,4 @@
-# Prototype plan — Ferrite FastMap in Leaf
+# Patatas Leaf fork — prototype plan (Ferrite FastMap first, all boosts inside)
 
 ## Step 0 — baseline (before any patch)
 - Boot stock Leaf 26.1.2 on desktop + test phone world copy.
@@ -48,7 +48,7 @@
       config loader, createPaperclipJar, boot test world
 - [ ] Every-blockstate round-trip + world save/load identical
 - [ ] A/B benchmark flag on/off (BENCHMARK.md criteria)
-- [ ] Manassis approval: GitHub repo + push (nothing published yet)
+- [x] Manassis full authorization + GitHub repo/push/CI (2026-12-25)
 
 ## Boost queue beyond Ferrite (2026-12-25, see BOOST-ROADMAP.md)
 - [ ] Lithium audit: 18 patches already in Leaf; port only proven gaps

@@ -1,4 +1,16 @@
-# Patatas Leaf — FerriteCore-into-Leaf prototype scaffold
+# Patatas Leaf fork — all boosts inside one fork
+
+**Patatas Leaf** is Manassis's Leaf fork (full authorization
+2026-12-25): one fork, better than stock Leaf, with every boost
+ported inside — Lithium (18 patches already in Leaf, audit for
+gaps), FerriteCore FastMap, Krypton network, ModernFix server
+subset, C2ME chunk multithread, ScalableLux lighting, Noisium
+worldgen, ThreadTweak scheduling, AllTheLeaks vanilla-common
+fixes. ImmediatelyFast is client-only rendering, skipped
+server-side. Paired with Patatas Java (native Android ARM
+OpenJDK fork, GC tuning) in the patatas-java repo.
+
+Original scaffold goal below, still accurate:
 
 Goal: port FerriteCore's **server-side** RAM optimisations (FastMap
 blockstate neighbours first) into a Leaf fork, so PatatasMC's Leaf
@@ -7,7 +19,8 @@ engine gets Ferrite-style RAM savings without Fabric.
 **Status: scaffold only. No working fork, no build verified.**
 Upstream checkouts under `upstream/` (Leaf `ver/26.1.2`,
 FerriteCore `26.1`, shallow clones, 2026-12-25) are reference
-reading only. Nothing here is published; no jar is bundled into the
+reading only. Repos are public on GitHub (manassisbantinos-design/patatas-leaf,
+CI running); no release jar is published; no jar is bundled into the
 PatatasMC app, and FerriteCore is **not** faked on Leaf.
 
 Full assessment (what to port, expected gain, risks, time):
@@ -31,9 +44,8 @@ Full assessment (what to port, expected gain, risks, time):
   StateDefinition integration, regenerate context after applyPatches).
 - CI: `.github/workflows/build.yml` dispatch-only: FastMap unit test +
   Leaf JDK25 applyPatches/createPaperclipJar, artifact only, no publish.
-- Next approval needed: Manassis approves creating GitHub repo(s) +
-  pushing patatas-leaf / patatas-java, then run workflows manually.
-  Nothing pushed/published yet.
+- GitHub repos created by Manassis, files pushed, CI started
+  2026-12-25. Full authorization for the fork project.
 
 ## Batch update 2026-12-25 (local advance, no publish)
 - FastMap hardened: `Builder` (duplicate/incomplete = boot failure),
@@ -61,8 +73,8 @@ Full assessment (what to port, expected gain, risks, time):
   run, boot time + idle RSS capture; heap via jcmd and TPS via
   console are TODO-VERIFY placeholders until a real jar exists).
   `--dry-run` verified; no benchmark has been run.
-- Blockers unchanged: no JDK 25 here, no GitHub repo/push approval,
-  nothing published, no jar in the PatatasMC app.
+- Blockers: no JDK 25 in this VM (CI provides it), no release
+  jar in the PatatasMC app yet.
 
 ## Boost roadmap (2026-12-25)
 Goal: Leaf fork better than stock, boosts inside the fork:

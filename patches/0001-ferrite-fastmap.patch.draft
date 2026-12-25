@@ -1,0 +1,57 @@
+Patatas Leaf patch draft 0001 — Ferrite FastMap (NOT applied, NOT built)
+========================================================================
+Status: draft for CI/paperweight session. Exact NMS context lines must
+be regenerated after `./gradlew applyPatches` on JDK 25; do not apply
+blindly. Idea MIT-attributed to FerriteCore summary.md point 2.
+Config flag: performance.ferrite-fastmap (default false = vanilla).
+
+--- a/leaf-server/src/main/java/org/dreeam/leaf/ferrite/FastMap.java
++++ b/leaf-server/src/main/java/org/dreeam/leaf/ferrite/FastMap.java
+@@ new file @@
++ (copy prototype/src/main/java/org/dreeam/leaf/ferrite/FastMap.java)
++
+--- a/leaf-server/src/main/java/org/dreeam/leaf/ferrite/FerriteConfig.java
++++ b/leaf-server/src/main/java/org/dreeam/leaf/ferrite/FerriteConfig.java
+@@ new file @@
++ (copy prototype/src/main/java/org/dreeam/leaf/ferrite/FerriteConfig.java)
++ Wire setFastMapEnabled(...) into Leaf config load for
++ performance.ferrite-fastmap; default false.
+
+--- a/net/minecraft/world/level/block/state/StateDefinition.java (NMS)
++++ b/net/minecraft/world/level/block/state/StateDefinition.java
+@@ after all states created, before neighbour tables populated @@
++ // PatatasLeaf start - Ferrite FastMap
++ if (org.dreeam.leaf.ferrite.FerriteConfig.fastMapEnabled()) {
++     int[] sizes = properties.stream()
++         .mapToInt(p -> p.getPossibleValues().size()).toArray();
++     S[] byIndex = new S[org.dreeam.leaf.ferrite.FastMap.totalStates(sizes)];
++     for (S state : states) {
++         int[] coords = property value indices of state; // per property order
++         byIndex[org.dreeam.leaf.ferrite.FastMap.indexOf(coords, sizes)] = state;
++         state.patatasIndex = index; state.patatasFastMap = map;
++     }
++     map.validateComplete(); // dev/boot only, remove or gate later
++     // skip vanilla neighbour Table population when flag on (RAM saving)
++ }
++ // PatatasLeaf end
+
+--- a/net/minecraft/world/level/block/state/StateHolder.java (NMS)
++++ b/net/minecraft/world/level/block/state/StateHolder.java
+@@ fields + with(Property, Comparable) @@
++ // PatatasLeaf start - Ferrite FastMap
++ public int patatasIndex = -1;
++ public org.dreeam.leaf.ferrite.FastMap patatasFastMap;
++ // in with(property, value):
++ if (patatasFastMap != null) {
++     int p = property index in definition order;
++     int v = value index in property.getPossibleValues();
++     return (S) patatasFastMap.neighbour(patatasIndex, p, v);
++ }
++ // else vanilla Table lookup unchanged
++ // PatatasLeaf end
+
+Risks to verify in CI session:
+- Property order/value-index mapping must match StateDefinition order.
+- Plugins reflecting on neighbour Table field (flag off = unchanged).
+- Every-blockstate round-trip test + world save/load identical.
+- A/B idle heap flag on/off, same world (BENCHMARK.md).

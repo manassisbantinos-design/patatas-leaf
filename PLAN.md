@@ -1,0 +1,36 @@
+# Prototype plan — Ferrite FastMap in Leaf
+
+## Step 0 — baseline (before any patch)
+- Boot stock Leaf 26.1.2 on desktop + test phone world copy.
+- Record idle RSS, heap after GC, TPS, boot time. Phone reference:
+  ~335 MB idle RSS, TPS 20.0 (PatatasMC 0.3.0, Huawei P Smart S).
+
+## Step 1 — smallest safe patch: blockstate neighbours
+- `leaf-server/src/main/java/org/dreeam/leaf/ferrite/FastMap.java`
+  (MIT-attributed port of the FerriteCore idea: per-block
+  multi-dimensional array keyed by property-value indices).
+- Minecraft patch: `StateHolder` neighbour table + `with(...)`,
+  `StateDefinition` map construction. Config flag
+  `performance.ferrite-fastmap`, default off.
+- Port FerriteCore `FastMapTest` cases; add neighbour round-trip
+  test over every vanilla blockstate.
+- Success = boots, world load/save round-trip identical, idle heap
+  measurably lower (estimate 20–60 MB), TPS unchanged.
+
+## Step 2 — only if Step 1 measures well
+- Property-storage map replacement (FerriteCore point 3).
+- VoxelShape interning in blockstate cache (point 7).
+- Skip ThreadingDetector (upstream ships it disabled).
+
+## Step 3 — ship criteria for PatatasMC
+- Soak test: redstone/doors/fluids/villagers world, 24 h, no
+  state-transition bugs; plugin set from the app list loads.
+- Rebase process documented for the next Leaf/Minecraft version.
+- Only then: app downloads Patatas Leaf build (checksum-verified),
+  stock Leaf remains selectable. Never bundle FerriteCore jar into
+  Leaf plugins — it is a mod, not a plugin.
+
+## Estimates
+- Prototype (Step 1): 1–2 weeks of sessions.
+- Stable/app-ready: 3–6 weeks. Per-version rebase: days.
+- Gain: RAM only, estimate 5–15% idle heap; TPS ~unchanged.

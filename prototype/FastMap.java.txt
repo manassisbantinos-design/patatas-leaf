@@ -1,0 +1,26 @@
+// SKELETON ONLY — not compiled, not a patch, not shipped.
+// Design: see ../FASTMAP-PATCH-DESIGN.md
+// Idea MIT-attributed to FerriteCore summary.md point 2:
+// one flat array per block, multi-dimensional index by
+// property-value indices, instead of a neighbour Table per state.
+package org.dreeam.leaf.ferrite;
+
+public final class FastMap<S> {
+    private final S[] states;        // flat, index = mixed-radix coords
+    private final int[] strides;     // per property
+    private final int[] sizes;       // values per property
+
+    // TODO(prototype, needs JDK25/paperweight):
+    // - build from StateDefinition: assign each state its coords
+    // - neighbour(stateIndex, property, valueIndex):
+    //     coord = (stateIndex / strides[p]) % sizes[p]
+    //     return states[stateIndex + (valueIndex - coord) * strides[p]]
+    // - validate round-trip for every vanilla blockstate in tests
+    // - config flag performance.ferrite-fastmap, default off,
+    //   vanilla Table path kept for A/B + rollback
+    private FastMap(S[] states, int[] strides, int[] sizes) {
+        this.states = states;
+        this.strides = strides;
+        this.sizes = sizes;
+    }
+}

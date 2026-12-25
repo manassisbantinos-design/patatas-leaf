@@ -1,0 +1,143 @@
+// Patatas Leaf — Krypton (LGPL-3.0-only upstream) flush-consolidation
+// Netty handler. Thin ChannelDuplexHandler delegating all
+// HOLD/FLUSH decisions to KryptonFlushConsolidator (pure Java,
+// unit-tested). Installed disabled; enabled only in PLAY state by
+// the Connection hook in patches/0002-krypton-flush.patch, so
+// handshake/status/login/configuration traffic is never held.
+// Default config off = handler not installed at all (stock Leaf).
+//
+// Insertion point: last outbound handler before the socket, after
+// encoder/compression/cipher, so ByteBuf.readableBytes() is the true
+// wire size and HOLD only delays flush(), never encoding. Ordering
+// is preserved by Netty: HOLD is write-without-flush only.
+package org.dreeam.leaf.krypton;
+
+import io.netty.buffer.ByteBuf;
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelDuplexHandler;
+import io.netty.channel.ChannelPromise;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+
+public final class KryptonFlushHandler extends ChannelDuplexHandler {
+
+    public static final String HANDLER_NAME = "patatas_krypton_flush";
+
+    private final KryptonFlushConsolidator consolidator;
+    private volatile boolean playState;
+    private ScheduledFuture<?> timer;
+
+    public KryptonFlushHandler() {
+        this(new KryptonFlushConsolidator(KryptonConfig.enabled()));
+    }
+
+    KryptonFlushHandler(KryptonFlushConsolidator consolidator) {
+        this.consolidator = consolidator;
+    }
+
+    /** Called by the Connection hook when outbound protocol = PLAY. */
+    public void setPlayState(boolean playState) {
+        this.playState = playState;
+    }
+
+    public boolean isPlayState() {
+        return playState;
+    }
+
+    @Override
+    public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
+        if (!playState) {
+            // Handshake/status/login/configuration: stock behaviour,
+            // never hold (disconnect/keepalive-class safety).
+            ctx.write(msg, promise);
+            return;
+        }
+        int bytes = msg instanceof ByteBuf buf ? buf.readableBytes() : 0;
+        // Non-ByteBuf / control messages and a full write buffer are
+        // urgent: flush everything held ahead of them, never grow
+        // the outbound buffer unboundedly (backpressure rule).
+        boolean urgent = bytes == 0 || !ctx.channel().isWritable();
+        KryptonFlushConsolidator.Decision decision =
+            consolidator.onPacket(bytes, urgent, System.nanoTime());
+        if (decision == KryptonFlushConsolidator.Decision.FLUSH) {
+            cancelTimer();
+            ctx.write(msg, promise);
+            ctx.flush();
+        } else {
+            ctx.write(msg, promise);
+            armTimer(ctx);
+        }
+    }
+
+    @Override
+    public void flush(ChannelHandlerContext ctx) {
+        // Vanilla flush() is advisory while consolidating small
+        // packets; the latency-cap timer / queue-size / urgent paths
+        // force the real flush. Nothing held = pass through.
+        if (consolidator.queuedBytes() == 0) {
+            ctx.flush();
+        }
+    }
+
+    @Override
+    public void channelWritabilityChanged(ChannelHandlerContext ctx) {
+        if (!ctx.channel().isWritable()
+                && consolidator.onChannelInactive()
+                    == KryptonFlushConsolidator.Decision.FLUSH) {
+            cancelTimer();
+            ctx.flush();
+        }
+        ctx.fireChannelWritabilityChanged();
+    }
+
+    @Override
+    public void channelInactive(ChannelHandlerContext ctx) {
+        if (consolidator.onChannelInactive()
+                == KryptonFlushConsolidator.Decision.FLUSH) {
+            ctx.flush();
+        }
+        cancelTimer();
+        ctx.fireChannelInactive();
+    }
+
+    @Override
+    public void handlerRemoved(ChannelHandlerContext ctx) {
+        cancelTimer();
+    }
+
+    private void armTimer(ChannelHandlerContext ctx) {
+        if (timer != null && !timer.isDone()) {
+            return; // already armed from first held packet
+        }
+        long delay = consolidator.nanosUntilFlush(System.nanoTime());
+        if (delay < 0) {
+            return;
+        }
+        timer = ctx.executor().schedule(() -> {
+            if (consolidator.onTimer()
+                    == KryptonFlushConsolidator.Decision.FLUSH) {
+                ctx.flush();
+            }
+        }, delay, TimeUnit.NANOSECONDS);
+    }
+
+    private void cancelTimer() {
+        if (timer != null) {
+            timer.cancel(false);
+            timer = null;
+        }
+    }
+
+    // A/B counters (spark / benchmark export).
+    public long packetsHeld() {
+        return consolidator.packetsHeld();
+    }
+
+    public long flushes() {
+        return consolidator.flushes();
+    }
+
+    public int queuedBytes() {
+        return consolidator.queuedBytes();
+    }
+}

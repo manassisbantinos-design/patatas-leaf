@@ -38,6 +38,17 @@ performance.ferrite-fastmap.enabled is the logged/runtime state).
 Default off = vanilla neighbours, patatasFastMap null, zero change.
 Singleton (0-property) states keep vanilla neighbours.
 
+Engagement proof (A/B): `FastMapHooks.initialize` counts wired
+blocks (`engagementCount()`) and logs exactly once on the first
+FastMap-backed wiring, flag-gated (off = no count, no log; boot-only,
+nothing on the neighbour hot path):
+`[PatatasLeaf] Ferrite FastMap engaged: first FastMap-backed state
+holder wired (states=N, construction gate on)`. Grep the boot log
+for `Ferrite FastMap engaged`: present = FastMap path taken, absent
+on a flag-on boot = hook not wired. No apply-script anchor change
+needed (signal lives in the prototype source integrate-into-leaf.sh
+already copies); CI boot flag-on is the verification.
+
 ## Mock proof (local JDK 25, 2026-12-25)
 Vanilla-shaped mock StateHolder/StateDefinition/Property +
 prototype ferrite sources, script applied twice (idempotent):

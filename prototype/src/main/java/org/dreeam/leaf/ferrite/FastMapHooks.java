@@ -4,6 +4,9 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /**
  * NMS glue for the StateHolder FastMap hook, kept NMS-free so it is
@@ -21,6 +24,14 @@ import java.util.Objects;
  * mapping fails loud instead of returning wrong neighbours in game.
  */
 public final class FastMapHooks {
+    // Engagement proof for A/B: boot-only (initialize), never on the
+    // neighbour-lookup hot path. Flag off = one gate check, no count,
+    // no log. Flag on = counter per wired block/fluid + exactly one
+    // log line, on the first FastMap-backed wiring.
+    private static final AtomicInteger ENGAGED_BLOCKS = new AtomicInteger();
+    private static final AtomicBoolean ENGAGEMENT_LOGGED = new AtomicBoolean();
+    private static volatile Consumer<String> engagementLog = System.out::println;
+
     private FastMapHooks() {}
 
     /** valueIndex of state's current value for property p. */
@@ -84,7 +95,51 @@ public final class FastMapHooks {
         for (int i = 0; i < snapshot.size(); i++) {
             setter.setFastMap(snapshot.get(i), map, indices[i]);
         }
+        noteEngagement(snapshot.size());
         return map;
+    }
+
+    /**
+     * Record one successful FastMap wiring. No-op (returns false)
+     * when the construction gate is off, so a flag-off boot emits no
+     * signal at all; when on, increments {@link #engagementCount()}
+     * and logs exactly once (first wiring), returning true only for
+     * that first call. A/B proof: grep the boot log for "engaged".
+     */
+    static boolean noteEngagement(int states) {
+        if (!constructionEnabled()) {
+            return false;
+        }
+        ENGAGED_BLOCKS.incrementAndGet();
+        if (!ENGAGEMENT_LOGGED.compareAndSet(false, true)) {
+            return false;
+        }
+        engagementLog.accept("[PatatasLeaf] Ferrite FastMap engaged: "
+            + "first FastMap-backed state holder wired (states=" + states
+            + ", construction gate on)");
+        return true;
+    }
+
+    /** Blocks/fluids wired to a FastMap this boot (0 = never engaged). */
+    public static int engagementCount() {
+        return ENGAGED_BLOCKS.get();
+    }
+
+    /** True once the one-time engagement log line has been emitted. */
+    public static boolean engagementLogged() {
+        return ENGAGEMENT_LOGGED.get();
+    }
+
+    /** Test/dev only: clear counter + once-flag, restore stdout sink. */
+    static void resetEngagementForTests() {
+        ENGAGED_BLOCKS.set(0);
+        ENGAGEMENT_LOGGED.set(false);
+        engagementLog = System.out::println;
+    }
+
+    /** Test/dev only: capture the engagement line instead of stdout. */
+    static void setEngagementLogForTests(Consumer<String> sink) {
+        engagementLog = Objects.requireNonNull(sink, "sink");
     }
 
     /**

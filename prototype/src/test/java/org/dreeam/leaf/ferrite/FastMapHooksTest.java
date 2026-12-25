@@ -100,6 +100,41 @@ public final class FastMapHooksTest {
         } finally {
             System.clearProperty("patatas.ferrite-fastmap");
         }
+        // engagement signal: flag off = no count/no log even though
+        // initialize() itself still wires; flag on = count per block,
+        // log exactly once across repeated wirings.
+        List<String> engagementLines = new ArrayList<>();
+        FastMapHooks.resetEngagementForTests();
+        FastMapHooks.setEngagementLogForTests(engagementLines::add);
+        try {
+            FerriteConfig.resetForTests();
+            System.clearProperty("patatas.ferrite-fastmap");
+            List<FakeState> offStates = List.of(new FakeState(0), new FakeState(1));
+            FastMapHooks.initialize(offStates, new int[]{2},
+                (s, p) -> s.coords[p],
+                (s, map, index) -> { s.map = map; s.index = index; });
+            if (FastMapHooks.engagementCount() != 0
+                    || FastMapHooks.engagementLogged()
+                    || !engagementLines.isEmpty())
+                throw new AssertionError("engagement signal while flag off");
+            System.setProperty("patatas.ferrite-fastmap", "true");
+            for (int block = 0; block < 3; block++) {
+                List<FakeState> onStates =
+                    List.of(new FakeState(0), new FakeState(1));
+                FastMapHooks.initialize(onStates, new int[]{2},
+                    (s, p) -> s.coords[p],
+                    (s, map, index) -> { s.map = map; s.index = index; });
+            }
+            if (FastMapHooks.engagementCount() != 3)
+                throw new AssertionError("engagement count != wired blocks");
+            if (!FastMapHooks.engagementLogged() || engagementLines.size() != 1)
+                throw new AssertionError("engagement log not exactly once");
+            if (!engagementLines.get(0).contains("Ferrite FastMap engaged"))
+                throw new AssertionError("engagement log line shape");
+        } finally {
+            System.clearProperty("patatas.ferrite-fastmap");
+            FastMapHooks.resetEngagementForTests();
+        }
         System.out.println("FastMapHooksTest OK");
     }
 }

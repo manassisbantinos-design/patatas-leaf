@@ -48,8 +48,18 @@ public final class KryptonFlushHandler extends ChannelDuplexHandler {
     public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
         if (!playState) {
             // Handshake/status/login/configuration: stock behaviour,
-            // never hold (disconnect/keepalive-class safety).
+            // never hold (disconnect/keepalive-class safety). Bytes
+            // held from a preceding PLAY phase drain ahead of this
+            // packet, in order, instead of waiting for the timer.
+            boolean held = consolidator.queuedBytes() > 0;
+            if (held) {
+                cancelTimer();
+                consolidator.onChannelInactive();
+            }
             ctx.write(msg, promise);
+            if (held) {
+                ctx.flush();
+            }
             return;
         }
         int bytes = msg instanceof ByteBuf buf ? buf.readableBytes() : 0;
@@ -74,7 +84,15 @@ public final class KryptonFlushHandler extends ChannelDuplexHandler {
         // Vanilla flush() is advisory while consolidating small
         // packets; the latency-cap timer / queue-size / urgent paths
         // force the real flush. Nothing held = pass through.
-        if (consolidator.queuedBytes() == 0) {
+        if (!playState) {
+            // Outside PLAY a vanilla flush is never swallowed, even
+            // with PLAY bytes still held: drain them now.
+            if (consolidator.queuedBytes() > 0) {
+                cancelTimer();
+                consolidator.onChannelInactive();
+            }
+            ctx.flush();
+        } else if (consolidator.queuedBytes() == 0) {
             ctx.flush();
         }
     }
@@ -102,7 +120,14 @@ public final class KryptonFlushHandler extends ChannelDuplexHandler {
 
     @Override
     public void handlerRemoved(ChannelHandlerContext ctx) {
+        // Removal (PLAY -> configuration) must not strand held
+        // bytes behind a cancelled timer: flush them, in order,
+        // before any configuration-phase packet is encoded.
         cancelTimer();
+        if (consolidator.onChannelInactive()
+                == KryptonFlushConsolidator.Decision.FLUSH) {
+            ctx.flush();
+        }
     }
 
     private void armTimer(ChannelHandlerContext ctx) {

@@ -11,6 +11,10 @@ method inserted before setListenerForServerboundHandshake.
 
 Install semantics: only KryptonConfig.enabled() (performance.krypton,
 default false = never installed, stock) AND protocol.id()==PLAY.
+Any non-PLAY outbound setup (e.g. PLAY -> configuration
+reconfiguration) removes the handler on the eventLoop; removal
+flushes held PLAY bytes first (handlerRemoved), so configuration
+traffic is never held and packet order is preserved.
 Scheduled on channel eventLoop (pipeline mutation thread-safe).
 Handler added with addFirst: outbound writes travel tail->head, so
 head-most handler is LAST outbound stage (after encoder/prepender/
@@ -27,8 +31,16 @@ ROOTS = ["Leaf-Server/src/main/java", "leaf-server/src/minecraft/java", "leaf-se
 HELPER = '''
     // PatatasLeaf - Krypton flush consolidation (default off)
     private void patatasInstallKrypton(final ProtocolInfo<?> protocol) {
+        if (protocol.id() != ConnectionProtocol.PLAY) {
+            this.channel.eventLoop().execute(() -> {
+                var pipeline = this.channel.pipeline();
+                if (pipeline.get(org.dreeam.leaf.krypton.KryptonFlushHandler.HANDLER_NAME) != null) {
+                    pipeline.remove(org.dreeam.leaf.krypton.KryptonFlushHandler.HANDLER_NAME);
+                }
+            });
+            return;
+        }
         if (!org.dreeam.leaf.krypton.KryptonConfig.enabled()) return;
-        if (protocol.id() != ConnectionProtocol.PLAY) return;
         this.channel.eventLoop().execute(() -> {
             var pipeline = this.channel.pipeline();
             if (pipeline.get(org.dreeam.leaf.krypton.KryptonFlushHandler.HANDLER_NAME) != null) return;
@@ -74,7 +86,9 @@ def main(argv):
     # Hook both sync + async outbound setup (0214 AlternativeJoin path)
     pat = re.compile(r"(?m)^([ \t]*)public (?:@Nullable ChannelFuture |void )setupOutboundProtocol(?:Async)?\(final ProtocolInfo<\?> protocol\) \{\n")
     hits = list(pat.finditer(src))
-    if not hits: return dump(leaf, conn, "no setupOutboundProtocol anchor")
+    # Pinned upstream (patch 0214) has BOTH sync + async; one hit
+    # means the async join path silently lost its hook: fail loud.
+    if len(hits) != 2: return dump(leaf, conn, f"expected 2 setupOutboundProtocol anchors, found {len(hits)}")
     for m in reversed(hits):
         src = src[:m.end()] + CALL + src[m.end():]
     anchor = "    public void setListenerForServerboundHandshake"

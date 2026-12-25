@@ -8,7 +8,9 @@ import org.dreeam.leaf.ferrite.FerriteConfig;
 // Auto-discovered by LeafConfig package scan (org.dreeam.leaf.config.modules).
 // Default off = vanilla neighbour-Table path (A/B + rollback).
 // NOTE: flag + FastMap sources compile into paperclip; the NMS
-// StateHolder hook (patches/0001) is the next step, not yet applied.
+// StateHolder hook is applied in CI by scripts/apply-ferrite-nms.py
+// (first in CI29; CI19 jar had no hook). Proof log when constructed:
+// 'Ferrite FastMap engaged'. Default remains OFF until A/B passes.
 public class FerriteFastMap extends ConfigModules {
 
     public String getBasePath() {

@@ -78,6 +78,35 @@ public final class KryptonFlushHandlerTest {
             check("control".equals(ch.readOutbound()), "control out");
             ch.close();
         }
+        // Leaving PLAY: vanilla flush drains held bytes, never swallowed.
+        {
+            KryptonFlushHandler h = new KryptonFlushHandler(
+                new KryptonFlushConsolidator(true, 8192, 30_000_000L));
+            h.setPlayState(true);
+            EmbeddedChannel ch = new EmbeddedChannel(h);
+            ch.writeOutbound(bytes(10));
+            check(ch.readOutbound() == null, "held in PLAY");
+            h.setPlayState(false);
+            ch.flush();
+            ch.runPendingTasks();
+            check(ch.readOutbound() != null, "non-PLAY flush drains held");
+            check(h.queuedBytes() == 0, "queue drained leaving PLAY");
+            ch.close();
+        }
+        // Handler removal (PLAY -> configuration) flushes held bytes.
+        {
+            KryptonFlushHandler h = new KryptonFlushHandler(
+                new KryptonFlushConsolidator(true, 8192, 30_000_000L));
+            h.setPlayState(true);
+            EmbeddedChannel ch = new EmbeddedChannel(h);
+            ch.writeOutbound(bytes(10));
+            check(ch.readOutbound() == null, "held before removal");
+            ch.pipeline().remove(h);
+            ch.runPendingTasks();
+            check(ch.readOutbound() != null, "removal flushes held");
+            check(h.queuedBytes() == 0, "queue drained on removal");
+            ch.close();
+        }
         System.out.println("KryptonFlushHandlerTest OK");
     }
 }

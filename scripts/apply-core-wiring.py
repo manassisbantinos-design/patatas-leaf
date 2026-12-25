@@ -11,12 +11,18 @@ sources with stable upstream context (verified ver/26.1.2):
      per-feature pool -> LeakGuardWiring.keepPooled cap
      (performance.alltheleaks, default off = stock unbounded).
   2. async/ExecutorFactory.buildFoliaAsyncSchedulerExecutor: core
-     pool cores/2 -> ThreadTweakConfig.workers (cores-1) and thread
-     priority NORM-1 -> MIN+1 background, only when
-     performance.thread-tweak.enabled (default off = stock exactly).
+     pool cores/2 -> ThreadTweakConfig.workers (cores-1) only when
+     performance.thread-tweak.enabled, and thread priority
+     NORM-1 -> BACKGROUND (MIN+1) only when enabled AND
+     android-priorities (same gate as patches/0007; default off =
+     stock exactly).
 
 Fail-loud: anchor drift -> exit 2 + core-wiring-context.txt.
-Idempotent via marker. Config flip = rollback. No gain claimed:
+Idempotent via PER-EDIT markers (core wiring:<id>): a file with one
+edit applied and another edit's anchor drifted fails loud instead of
+silently skipping. Trees wired by the old per-file marker must be
+re-checked-out fresh (anchor absent + per-edit marker absent = drift).
+Config flip = rollback. No gain claimed:
 ThreadTweak est. TPS +0-5% (can hurt), AllTheLeaks 24h stability;
 both gated by Kirin 710 A/B / soak before default-on.
 """
@@ -26,42 +32,56 @@ import sys
 MARKER = "PatatasLeaf - core wiring"
 ROOTS = ["leaf-server/src/main/java", "Leaf-Server/src/main/java"]
 
+
+def marker(edit_id):
+    return f"{MARKER}:{edit_id}"
+
+
 EDITS = [
     {
+        "id": "alltheleaks-pool",
         "file": "org/dreeam/leaf/async/path/NodeEvaluatorCache.java",
         "anchor": "        NODE_EVALUATORS.computeIfAbsent(feature, key -> new ArrayDeque<>()).offer(nodeEvaluator);",
         "replace": (
-            "        java.util.ArrayDeque<NodeEvaluator> pool = NODE_EVALUATORS.computeIfAbsent(feature, key -> new ArrayDeque<>()); // " + MARKER + "\n"
+            "        java.util.ArrayDeque<NodeEvaluator> pool = NODE_EVALUATORS.computeIfAbsent(feature, key -> new ArrayDeque<>()); // " + marker("alltheleaks-pool") + "\n"
             "        if (org.dreeam.leaf.alltheleaks.LeakGuardWiring.keepPooled(pool.size(), Runtime.getRuntime().maxMemory() / 1048576L, 64L)) pool.offer(nodeEvaluator);"
         ),
     },
     {
+        "id": "threadtweak-pool",
         "file": "org/dreeam/leaf/async/ExecutorFactory.java",
         "anchor": "        return new ThreadPoolExecutor(Math.max(4, Runtime.getRuntime().availableProcessors() / 2), Integer.MAX_VALUE,",
         "replace": (
-            "        return new ThreadPoolExecutor(org.dreeam.leaf.config.modules.opt.ThreadTweak.enabled // " + MARKER + "\n"
+            "        return new ThreadPoolExecutor(org.dreeam.leaf.config.modules.opt.ThreadTweak.enabled // " + marker("threadtweak-pool") + "\n"
             "            ? org.dreeam.leaf.threadtweak.ThreadTweakConfig.workers(Runtime.getRuntime().availableProcessors(), org.dreeam.leaf.config.modules.opt.ThreadTweak.workers)\n"
             "            : Math.max(4, Runtime.getRuntime().availableProcessors() / 2), Integer.MAX_VALUE,"
         ),
     },
     {
+        "id": "threadtweak-priority",
         "file": "org/dreeam/leaf/async/ExecutorFactory.java",
         "anchor": "                    ret.setPriority(Thread.NORM_PRIORITY - 1);",
+        # Gate aligned with patches/0007: priority drop requires BOTH
+        # enabled and android-priorities; enabling thread-tweak alone
+        # must not silently lower thread priority.
         "replace": (
-            "                    ret.setPriority(org.dreeam.leaf.config.modules.opt.ThreadTweak.enabled ? Thread.MIN_PRIORITY + 1 : Thread.NORM_PRIORITY - 1); // " + MARKER
+            "                    ret.setPriority(org.dreeam.leaf.config.modules.opt.ThreadTweak.enabled && org.dreeam.leaf.config.modules.opt.ThreadTweak.androidPriorities"
+            " ? org.dreeam.leaf.threadtweak.AndroidThreadPriority.javaPriority(org.dreeam.leaf.threadtweak.AndroidThreadPriority.Role.BACKGROUND)"
+            " : Thread.NORM_PRIORITY - 1); // " + marker("threadtweak-priority")
         ),
     },
 ]
 
 
 def find(leaf, rel):
+    # Known roots only: an rglob fallback could silently pick a wrong
+    # copy (build/test/backup) after a layout change instead of
+    # failing loud.
     for root in ROOTS:
         p = leaf / root / rel
         if p.is_file():
             return p
-    hits = [p for p in leaf.rglob(pathlib.Path(rel).name)
-            if "patches" not in p.parts]
-    return hits[0] if hits else None
+    return None
 
 
 def main(argv):
@@ -71,30 +91,47 @@ def main(argv):
         print("usage: apply-core-wiring.py <leaf-checkout> [--check]", file=sys.stderr)
         return 2
     leaf = pathlib.Path(args[0])
+    if not leaf.is_dir():
+        print(f"FAIL: not a directory: {leaf}", file=sys.stderr)
+        return 2
     planned = {}
+    changed = set()
     for edit in EDITS:
         path = find(leaf, edit["file"])
         if path is None:
-            return dump(leaf, f"missing {edit['file']}")
-        src = planned.get(path) or path.read_text(errors="replace")
-        if MARKER in src and edit["anchor"] not in src:
-            planned[path] = src
+            return dump(leaf, f"missing {edit['file']}", check)
+        src = planned[path] if path in planned else path.read_text(errors="replace")
+        marks = src.count(marker(edit["id"]))
+        anchors = src.count(edit["anchor"])
+        if marks == 1 and anchors == 0:
+            planned[path] = src  # this edit already applied; skip it only
             continue
-        if src.count(edit["anchor"]) != 1:
-            return dump(leaf, f"anchor count {src.count(edit['anchor'])} in {path}: {edit['anchor'][:60]}")
+        if marks != 0 or anchors != 1:
+            # Covers partial wiring (sibling edit applied, this anchor
+            # drifted), duplicate markers, and old per-file-marker
+            # trees: never silently skip.
+            return dump(leaf, f"edit {edit['id']}: marker count {marks}, "
+                              f"anchor count {anchors} in {path}: "
+                              f"{edit['anchor'][:60]}", check)
         planned[path] = src.replace(edit["anchor"], edit["replace"])
+        changed.add(path)
     if check:
         print("core-wiring anchors OK (check only)")
         return 0
-    for path, src in planned.items():
-        path.write_text(src)
+    for path in sorted(changed):
+        path.write_text(planned[path])
         print(f"core-wiring applied: {path}")
+    if not changed:
+        print("core-wiring already applied (all per-edit markers present)")
     return 0
 
 
-def dump(leaf, why):
+def dump(leaf, why, check=False):
+    if check or not leaf.is_dir():
+        # --check must be side-effect free; never create directories.
+        print(f"FAIL: {why}", file=sys.stderr)
+        return 2
     out = leaf / "core-wiring-context.txt"
-    leaf.mkdir(parents=True, exist_ok=True)
     out.write_text(f"anchor drift: {why}\n")
     print(f"FAIL: {why}; context -> {out}", file=sys.stderr)
     return 2

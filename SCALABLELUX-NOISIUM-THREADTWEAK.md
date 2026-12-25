@@ -21,6 +21,14 @@ Leaf engines yet. Default off everywhere. No gain claimed.
   Upstream archived; port from maintained fork.
 - Gate: seed parity — same seed = identical chunk hash before/after,
   mandatory, already in `NoisiumConfig.effectiveEnabled`.
+- Seed-parity prototype DONE 2026-12-25: `noisium/SeedParity`
+  (vanilla x,y,z vs Noisium y,z,x + direct-index/manual counts,
+  blocks+biomes+counts FNV hash) + `SeedParityTest` hooked into
+  `NoisiumTest` (CI runs it): 56 chunks (8 seeds incl. MIN/MAX,
+  negative/border coords, minY-64 h384) bit-identical,
+  hash=a5e08df9428a7989; stateful-RNG negative control caught.
+  Still NOT wired: parity must re-pass vs real Leaf sampler
+  before `setParityVerified(true)` in production.
 - Gain est. worldgen +1-5% overall. Time est. 1-2 wks.
   Best small patch of the three; do first.
 
@@ -30,8 +38,26 @@ Leaf engines yet. Default off everywhere. No gain claimed.
 - Android caveat: Java priorities map weakly to nice/cgroups;
   measure on Kirin 710, desktop results may not transfer.
 - Prototype: `threadtweak/ThreadTweakConfig` workers=cores-1.
+- Android priority prototype (2026-12-25): `AndroidThreadPriority`
+  role->nice (main -2, netty -1, chunk 1, worldgen/io 5,
+  background 10), java-priority fallback, big/little affinity mask
+  (only when big-core count known, 0=none), reflective
+  `android.os.Process.setThreadPriority` applier with read-back
+  clamp detection, never throws; `ThreadFactory` per role.
+  Config: `android-priorities=false`, `big-cores=0` default.
+  Desktop test: JAVA_PRIORITY_ONLY path green. Phone A/B still
+  required: nice -2 may clamp to 0 for app threads.
 - Gain est. TPS +0-5%, can hurt. Time est. days. Benchmark-gated.
 
 ## Order
 Noisium (small, parity-gated) -> ThreadTweak (cheap config) ->
 ScalableLux (only with C2ME decision, format-compat proof first).
+
+## Update 2026-12-25 format gate prototype
+- `scalablelux/LightFormatGate`: vanilla nibble encode/decode
+  (4096 values -> 2048 bytes, index (y<<8)|(z<<4)|x), exact-length +
+  round-trip identity check, FNV-1a checksum, self-test samples
+  (zero/15/gradient/deterministic random).
+- `ScalableLuxConfig.verifyFormat()` flips verified only on pass.
+- Tests green local JDK25. Still NOT wired into light engine;
+  real gate = flag-on world save loads stock Leaf.

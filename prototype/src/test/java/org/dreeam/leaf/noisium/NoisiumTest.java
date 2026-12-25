@@ -5,6 +5,7 @@ public final class NoisiumTest {
         NoisiumConfig.setParityVerified(true);
         if (!NoisiumConfig.effectiveEnabled(true)) throw new AssertionError("enabled");
         if (NoisiumConfig.effectiveEnabled(false)) throw new AssertionError("off");
+        SeedParityTest.main(a);
         System.out.println("NoisiumTest OK");
     }
 }

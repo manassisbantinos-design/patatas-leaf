@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Integrate Patatas Leaf prototype sources into a Leaf checkout so they
+# compile into the paperclip jar. Idempotent. Usage:
+#   scripts/integrate-into-leaf.sh <leaf-checkout-dir>
+# Copies: FastMap/FerriteConfig -> leaf-server .../leaf/ferrite/
+#         integration/FerriteFastMap.java -> config/modules/opt/
+#         ThreadTweak/Noisium config prototypes -> .../leaf/<pkg>/
+# Does NOT apply the NMS StateHolder hook (patches/0001, context-regen
+# required after applyPatches on JDK 25). Flag default off.
+set -euo pipefail
+LEAF="${1:?usage: integrate-into-leaf.sh <leaf-checkout-dir>}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SRC="$LEAF/leaf-server/src/main/java/org/dreeam/leaf"
+[ -d "$SRC/config/modules/opt" ] || { echo "not a Leaf checkout: $LEAF" >&2; exit 1; }
+mkdir -p "$SRC/ferrite" "$SRC/threadtweak" "$SRC/noisium"
+cp "$ROOT/prototype/src/main/java/org/dreeam/leaf/ferrite/"*.java "$SRC/ferrite/"
+cp "$ROOT/prototype/src/main/java/org/dreeam/leaf/threadtweak/"*.java "$SRC/threadtweak/"
+cp "$ROOT/prototype/src/main/java/org/dreeam/leaf/noisium/"*.java "$SRC/noisium/"
+cp "$ROOT/integration/FerriteFastMap.java" "$SRC/config/modules/opt/"
+echo "integrated into $LEAF:"
+find "$SRC/ferrite" "$SRC/threadtweak" "$SRC/noisium" -name '*.java' | sort
+echo "$SRC/config/modules/opt/FerriteFastMap.java"

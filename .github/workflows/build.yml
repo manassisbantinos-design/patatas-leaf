@@ -20,7 +20,7 @@ jobs:
       - name: Compile + run FastMap unit test (no Leaf needed)
         run: |
           mkdir -p out
-          javac -d out $(find prototype/src -name '*.java')
+          javac -d out $(find prototype/src -name '*.java' ! -name 'KryptonFlushHandler*.java')
           java -cp out org.dreeam.leaf.ferrite.FastMapTest
           java -cp out org.dreeam.leaf.threadtweak.ThreadTweakTest
           java -cp out org.dreeam.leaf.noisium.NoisiumTest
@@ -49,6 +49,7 @@ jobs:
           ./gradlew applyAllPatches --stacktrace --no-daemon 2>&1 | tee ../leaf-build.log
           bash ../scripts/integrate-into-leaf.sh .
           python3 ../scripts/apply-ferrite-nms.py . 2>&1 | tee -a ../leaf-build.log
+          python3 ../scripts/apply-modernfix-nms.py . 2>&1 | tee -a ../leaf-build.log
           ./gradlew createPaperclipJar --stacktrace --no-daemon 2>&1 | tee -a ../leaf-build.log
       - name: Checksum
         run: sha256sum leaf-upstream/leaf-server/build/libs/*.jar | tee leaf.sha256

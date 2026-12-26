@@ -6,7 +6,9 @@ ported inside — Lithium (18 patches already in Leaf, audit for
 gaps), FerriteCore FastMap, Krypton network, ModernFix server
 subset, C2ME chunk multithread, ScalableLux lighting, Noisium
 worldgen, ThreadTweak scheduling, AllTheLeaks vanilla-common
-fixes. ImmediatelyFast is client-only rendering, skipped
+fixes. (C2ME/ScalableLux/Noisium are config+prototype only, NOT
+wired into the chunk/light/worldgen engines yet: default off, and
+`enabled=true` is currently a no-op with a boot warn.) ImmediatelyFast is client-only rendering, skipped
 server-side. Paired with Patatas Java (native Android ARM
 OpenJDK fork, GC tuning) in the patatas-java repo.
 
@@ -17,11 +19,16 @@ blockstate neighbours first) into a Leaf fork, so PatatasMC's Leaf
 engine gets Ferrite-style RAM savings without Fabric.
 
 **Status (2026-12-26): usable-candidate, not proven/stable.**
-Leaf head `3b66d76`, CI #33 succeeded (previous CI #32 succeeded at
-`b388d8b`, workflow gate on the full prototype test suite).
+Latest pushed Leaf head `1e2294b` (2026-12-26 ~10:44 EET push);
+CI #34 succeeded with artifacts (as of 2026-12-26 11:44 EET).
+Previous head `3b66d76`
+had CI #33 succeeded (CI #32 succeeded at `b388d8b`, workflow
+gate on the full prototype test suite).
 Boosts are default-off — CI green does not mean any boost is
 enabled, benchmark-proven, or phone/boot-verified as stable.
-Paired Patatas Java head `dc8aa22`, CI #21 succeeded (previous
+Paired Patatas Java latest pushed head `76758f5`, CI #22
+succeeded (checked 2026-12-26 12:44 EET; previous head `dc8aa22`
+CI #21 succeeded,
 CI #20 failed at the verify gate); likewise unpublished and
 phone-unverified. Nothing published.
 Upstream checkouts under `upstream/` (Leaf `ver/26.1.2`,

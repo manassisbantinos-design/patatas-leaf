@@ -53,8 +53,10 @@ public final class KryptonFlushConsolidator {
         // would stay 0, so nanosUntilFlush/onTimer/onChannelInactive
         // could never drain them. Flush drains anything held before it.
         if (!enabled || urgent || packetBytes == 0) return flush();
-        boolean go = packetBytes >= flushBytes
-            || queuedBytes + packetBytes >= flushBytes
+        // Subtraction form: queuedBytes < flushBytes invariantly, and
+        // queuedBytes + packetBytes would int-overflow (wrap negative,
+        // stranding the queue) for a near-2GiB packetBytes estimate.
+        boolean go = packetBytes >= flushBytes - queuedBytes
             || (queuedBytes > 0
                 && nowNanos - firstQueuedNanos >= flushDelayNanos);
         if (go) return flush();
@@ -76,8 +78,18 @@ public final class KryptonFlushConsolidator {
 
     /** Delay to arm the flush timer with, or -1 if nothing held. */
     public long nanosUntilFlush(long nowNanos) {
-        if (queuedBytes == 0 || firstQueuedNanos < 0) return -1L;
-        return Math.max(0L, firstQueuedNanos + flushDelayNanos - nowNanos);
+        // queuedBytes > 0 alone means firstQueuedNanos is set:
+        // nanoTime() has an arbitrary origin and may be negative,
+        // so its sign must not double as the "nothing held" sentinel
+        // (that returned -1 = no timer, stranding held packets).
+        if (queuedBytes == 0) return -1L;
+        long elapsed = nowNanos - firstQueuedNanos;
+        // elapsed < 0 (now before first queued): full delay remains.
+        // Subtracting it would overflow to a negative delay for a
+        // near-Long.MAX_VALUE cap, and the handler treats delay < 0
+        // as "no timer", stranding the held packets.
+        if (elapsed < 0) return flushDelayNanos;
+        return elapsed >= flushDelayNanos ? 0L : flushDelayNanos - elapsed;
     }
 
     private Decision flush() {

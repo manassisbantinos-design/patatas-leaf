@@ -39,8 +39,12 @@ public final class KryptonConfig {
     public static boolean shouldFlush(boolean on, int queuedBytes,
                                       int packetBytes, long queuedMs) {
         if (!on) return true;
-        if (packetBytes >= DEFAULT_FLUSH_BYTES) return true;
-        if (queuedBytes + packetBytes >= DEFAULT_FLUSH_BYTES) return true;
+        // Zero-byte/control packets are never held (mirrors the
+        // consolidator: queuedBytes would stay 0, so no timer could
+        // drain them); negative sizes are invalid, flush is safe.
+        if (packetBytes <= 0) return true;
+        // Subtraction form avoids int overflow on huge packetBytes.
+        if (packetBytes >= DEFAULT_FLUSH_BYTES - queuedBytes) return true;
         return queuedMs >= DEFAULT_FLUSH_DELAY_MS;
     }
 

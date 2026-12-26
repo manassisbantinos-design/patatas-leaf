@@ -109,6 +109,24 @@ def verify_applied(src: str, fragments, what: str) -> None:
             f"and rerun")
 
 
+def verify_in_method(src: str, method: str, fragments, what: str) -> None:
+    """verify_applied, but fragments must sit inside `method`'s body.
+
+    File-wide substring presence is not wiring: both
+    patatasInitFastMap calls duplicated in the multi-property path
+    (single-property unwired) satisfied the old count==2 check, and
+    the multi path still logs 'engaged', so ferrite-ab.sh would mark
+    a half-wired ON run valid. Same for a lookup branch that drifted
+    out of setValueInternal. Missing method = Drift, never a pass.
+    """
+    span = method_span(src, method)
+    if not span:
+        raise Drift(f"{what}: marker present but {method} not found; "
+                    "restore generated sources (applyAllPatches) and rerun")
+    verify_applied(src[span[0]:span[1]], fragments,
+                   f"{what}.{method}")
+
+
 def edit_holder(src: str) -> str:
     if MARKER in src:
         verify_applied(src, [
@@ -121,10 +139,30 @@ def edit_holder(src: str) -> str:
             # Null-check, not just the lookup: unconditional FastMap
             # branch NPEs flag-off / singleton (patatasFastMap null).
             "if (this.patatasFastMap != null) {",
-            "this.patatasFastMap.neighbour(this.patatasIndex, "
-            "propertyIndex, valueIndex)",
-            "FastMapHooks.constructionEnabled()",
-            "&& !this.isSingletonState()) {",
+            # return + ';' included: a bare neighbour(...) statement
+            # discards the result and falls through to the cleared
+            # vanilla table (null) while 'engaged' still logs.
+            "return this.patatasFastMap.neighbour(this.patatasIndex, "
+            "propertyIndex, valueIndex);",
+            # Vanilla fallback is the flag-off/singleton path.
+            "return this.neighbors[propertyIndex][valueIndex];",
+            # Positive gate, exact: '!constructionEnabled()' would
+            # skip neighbours flag-OFF (null table + null FastMap).
+            "if (org.dreeam.leaf.ferrite.FastMapHooks"
+            ".constructionEnabled()",
+            # Skip block must actually return, not just test.
+            "&& !this.isSingletonState()) {\n            return;",
+        ], "StateHolder")
+        verify_in_method(src, "setValueInternal", [
+            "if (this.patatasFastMap != null) {",
+            "return this.patatasFastMap.neighbour(this.patatasIndex, "
+            "propertyIndex, valueIndex);",
+            "return this.neighbors[propertyIndex][valueIndex];",
+        ], "StateHolder")
+        verify_in_method(src, "initializeNeighbors", [
+            "if (org.dreeam.leaf.ferrite.FastMapHooks"
+            ".constructionEnabled()",
+            "&& !this.isSingletonState()) {\n            return;",
         ], "StateHolder")
         return src
     # 1. Fields + package-private accessors after the owner field.
@@ -252,24 +290,45 @@ def edit_definition(src: str) -> str:
         verify_applied(src, [
             "void patatasInitFastMap(",
             "int patatasValueIndex(",
-            "org.dreeam.leaf.ferrite.FastMapHooks.constructionEnabled()",
-            "if (keys.length == 0) {",
+            # Negated gate, exact: without '!' the helper wires
+            # FastMap flag-OFF (noteEngagement stays silent off, so
+            # ferrite-ab.sh marks an on-wired OFF run valid = invalid
+            # A/B) and returns early flag-ON over skipped neighbours.
+            "if (!org.dreeam.leaf.ferrite.FastMapHooks"
+            ".constructionEnabled()",
+            # Early returns included: gate test without its return
+            # wires FastMap flag-OFF (same silent invalid A/B as
+            # gate-negation); keys test without its return wires
+            # and clears singletons instead of leaving vanilla.
+            "|| states.isEmpty()) {\n            return;",
+            "some.patatasPropertyKeys()",
+            "if (keys.length == 0) {\n            return;",
+            "sizes[p] = keys[p].getPossibleValues().size();",
             "org.dreeam.leaf.ferrite.FastMapHooks.initialize(states, sizes,",
+            "(state, p) -> patatasValueIndex(state, keys[p])",
+            "return prop.getInternalIndex(state.getValue(prop));",
             # Setter body: neighbours are skipped/cleared, so a
             # stripped assignment = null FastMap -> NPE on with().
             "state.patatasFastMap = map;",
             "state.patatasIndex = index;",
             "state.patatasClearNeighbors();",
         ], "StateDefinition")
-        # Both creation paths must call the helper; one missing call
-        # = that path's states keep skipped neighbours + null FastMap.
-        if src.count("patatasInitFastMap(patatasStates);") != 2:
-            raise Drift(
-                "StateDefinition: marker present but expected 2 "
-                "patatasInitFastMap(patatasStates); calls (multi + "
-                f"single), found "
-                f"{src.count('patatasInitFastMap(patatasStates);')}; "
-                "restore generated sources (applyAllPatches) and rerun")
+        # Both creation paths must call the helper, one call scoped
+        # inside EACH method; one missing call = that path's states
+        # keep skipped neighbours + null FastMap, while the other
+        # path still logs 'engaged'. A file-wide count==2 passed
+        # with both calls duplicated in the multi-property path.
+        for method in ("createMultiPropertyStates",
+                       "createSinglePropertyStates"):
+            span = method_span(src, method)
+            calls = (src[span[0]:span[1]].count(
+                "patatasInitFastMap(patatasStates);") if span else 0)
+            if calls != 1:
+                raise Drift(
+                    f"StateDefinition: marker present but expected 1 "
+                    f"patatasInitFastMap(patatasStates); call inside "
+                    f"{method}, found {calls}; restore generated "
+                    "sources (applyAllPatches) and rerun")
         return src
     # Multi-property: return ImmutableList.copyOf(states.values());
     src = hook_return(

@@ -63,6 +63,32 @@ public final class KryptonFlushTest {
         eq(Decision.HOLD, s.onPacket(50, false, 0));
         eq(Decision.FLUSH, s.onPacket(50, false, 600_000L));
 
+        // Negative nanoTime origin (legal): timer delay must still
+        // arm, not report -1 and strand the held packet.
+        var n = new KryptonFlushConsolidator(true);
+        eq(Decision.HOLD, n.onPacket(50, false, -5 * MS));
+        eq(MS, n.nanosUntilFlush(-4 * MS));
+        eq(0L, n.nanosUntilFlush(-2 * MS));
+        eq(Decision.FLUSH, n.onPacket(50, false, -2 * MS));
+
+        // Huge packetBytes must flush, not int-overflow the queue
+        // sum negative and strand it.
+        var h = new KryptonFlushConsolidator(true);
+        eq(Decision.HOLD, h.onPacket(8000, false, 0));
+        eq(Decision.FLUSH, h.onPacket(Integer.MAX_VALUE, false, 0));
+        eq(0, h.queuedBytes());
+
+        // Zero latency cap: held packet is due immediately.
+        var d0 = new KryptonFlushConsolidator(true, 8192, 0L);
+        eq(Decision.HOLD, d0.onPacket(50, false, 0));
+        eq(0L, d0.nanosUntilFlush(0));
+
+        // Huge latency cap + now before first queued: delay must
+        // stay the full cap, not overflow negative (= no timer).
+        var big = new KryptonFlushConsolidator(true, 8192, Long.MAX_VALUE);
+        eq(Decision.HOLD, big.onPacket(50, false, 1_000L));
+        eq(Long.MAX_VALUE, big.nanosUntilFlush(999L));
+
         // Counters for A/B metrics.
         eq(2L, c.packetsHeld());
         if (c.flushes() < 1) throw new AssertionError("flushes");

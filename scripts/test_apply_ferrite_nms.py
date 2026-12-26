@@ -5,7 +5,9 @@ Vanilla-shaped mock StateHolder/StateDefinition in a temp tree; no
 boot, no generated NMS. Run: python3 scripts/test_apply_ferrite_nms.py
 Cases: apply, idempotent re-apply, --check writes nothing, marker
 present but neighbour branch stripped -> exit 2 (was silent rc 0),
-marker present but one patatasInitFastMap call stripped -> exit 2.
+marker present but one patatasInitFastMap call stripped -> exit 2,
+both calls in multi (single unwired) -> exit 2, gate-negation flips,
+return/fallback/skip-return/sizes/valueIndex drift -> exit 2.
 """
 import pathlib
 import subprocess
@@ -94,7 +96,26 @@ def main():
         definition.write_text(broken)
         r = run(root)
         assert r.returncode == 2, f"partial definition must fail loud: {r.stdout}"
-        assert "expected 2" in r.stderr, r.stderr
+        assert "expected 1" in r.stderr, r.stderr
+        assert "createMultiPropertyStates" in r.stderr, r.stderr
+        definition.write_text(good_def)
+
+        # Both calls duplicated in multi, single unwired: file-wide
+        # count is still 2 and multi still logs 'engaged', so only
+        # the per-method scope check catches this half-wiring.
+        i1 = good_def.find("patatasInitFastMap(patatasStates);")
+        i2 = good_def.find("patatasInitFastMap(patatasStates);", i1 + 1)
+        broken = good_def[:i2] + good_def[i2:].replace(
+            "patatasInitFastMap(patatasStates);", "", 1)
+        broken = broken.replace(
+            "patatasInitFastMap(patatasStates);",
+            "patatasInitFastMap(patatasStates);\n"
+            "        patatasInitFastMap(patatasStates);", 1)
+        assert broken.count("patatasInitFastMap(patatasStates);") == 2
+        definition.write_text(broken)
+        r = run(root)
+        assert r.returncode == 2, f"both-in-multi must fail loud: {r.stdout}"
+        assert "createMultiPropertyStates, found 2" in r.stderr, r.stderr
         definition.write_text(good_def)
 
         # Partial apply: load-bearing lines stripped but marker and
@@ -117,11 +138,64 @@ def main():
             assert "hook incomplete" in r.stderr, r.stderr
             path.write_text(good)
 
+        # Semantic drift with every name/fragment class surviving:
+        # gate negation flips (helper '!' removed = FastMap wired
+        # flag-OFF, silently invalid A/B; holder '!' added =
+        # neighbours skipped flag-OFF), return stripped off the
+        # lookup, vanilla fallback replaced, skip-block return
+        # stripped, sizes/valueIndex bodies gutted. Each was a
+        # silent rc 0 before the scoped/exact verify.
+        for path, good, old, new in [
+                (definition, good_def,
+                 "if (!org.dreeam.leaf.ferrite.FastMapHooks"
+                 ".constructionEnabled()",
+                 "if (org.dreeam.leaf.ferrite.FastMapHooks"
+                 ".constructionEnabled()"),
+                (holder, good_holder,
+                 "if (org.dreeam.leaf.ferrite.FastMapHooks"
+                 ".constructionEnabled()",
+                 "if (!org.dreeam.leaf.ferrite.FastMapHooks"
+                 ".constructionEnabled()"),
+                (holder, good_holder,
+                 "return this.patatasFastMap.neighbour",
+                 "this.patatasFastMap.neighbour"),
+                (holder, good_holder,
+                 "return this.neighbors[propertyIndex][valueIndex];",
+                 "return null;"),
+                (holder, good_holder,
+                 "&& !this.isSingletonState()) {\n            return;",
+                 "&& !this.isSingletonState()) {"),
+                (definition, good_def,
+                 "sizes[p] = keys[p].getPossibleValues().size();", ""),
+                (definition, good_def,
+                 "return prop.getInternalIndex(state.getValue(prop));",
+                 "return 0;"),
+                # Helper early returns stripped: gate block emptied =
+                # FastMap wired flag-OFF (silent invalid A/B, same
+                # class as gate-negation); keys block emptied =
+                # singleton wired/cleared instead of vanilla.
+                (definition, good_def,
+                 "|| states.isEmpty()) {\n            return;",
+                 "|| states.isEmpty()) {"),
+                (definition, good_def,
+                 "if (keys.length == 0) {\n            return;",
+                 "if (keys.length == 0) {")]:
+            broken = good.replace(old, new, 1)
+            assert broken != good, old
+            path.write_text(broken)
+            r = run(root)
+            assert r.returncode == 2, \
+                f"drift {old!r} must fail loud: {r.stdout}"
+            assert "hook incomplete" in r.stderr, r.stderr
+            path.write_text(good)
+
         r = run(root)  # restored sources still idempotent
         assert r.returncode == 0 and "already applied" in r.stdout
 
     print("OK: apply/idempotent/check/partial-holder/partial-definition/"
-          "partial-setter/nullcheck/clear/index-decl")
+          "partial-setter/nullcheck/clear/index-decl/both-in-multi/"
+          "gate-negation/return-strip/fallback/skip-return/sizes/"
+          "valueindex/helper-returns")
     return 0
 
 

@@ -89,6 +89,47 @@ def sub_once(src, pattern, repl, what, flags=0):
     return out
 
 
+def strip_noncode(src: str) -> str:
+    """Blank comments and string/char literal contents, same length.
+
+    Substring verify on raw text passes when the hook is commented
+    out (every fragment survives verbatim after // or inside /* */)
+    or quoted in a string: idempotent rc 0 over dead code, e.g.
+    lookup commented -> falls through to cleared neighbours, setter
+    commented -> null FastMap. Length/newlines preserved so spans
+    and multi-line fragments still line up.
+    """
+    out = list(src)
+    i, n = 0, len(src)
+    while i < n:
+        two = src[i:i + 2]
+        if two == "//":
+            j = src.find("\n", i)
+            j = n if j < 0 else j
+            out[i:j] = " " * (j - i)
+            i = j
+        elif two == "/*":
+            j = src.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out[i:j] = ["\n" if c == "\n" else " " for c in src[i:j]]
+            i = j
+        elif src.startswith('"""', i):
+            j = src.find('"""', i + 3)
+            j = n if j < 0 else j + 3
+            out[i:j] = ["\n" if c == "\n" else " " for c in src[i:j]]
+            i = j
+        elif src[i] in "\"'":
+            quote, j = src[i], i + 1
+            while j < n and src[j] != quote and src[j] != "\n":
+                j += 2 if src[j] == "\\" else 1
+            j = min(j + 1, n)
+            out[i:j] = " " * (j - i)
+            i = j
+        else:
+            i += 1
+    return "".join(out)
+
+
 def verify_applied(src: str, fragments, what: str) -> None:
     """Marker present != fully applied.
 
@@ -101,7 +142,8 @@ def verify_applied(src: str, fragments, what: str) -> None:
     error far from the cause. Fail loud (Drift -> context dump)
     instead of silently succeeding.
     """
-    missing = [f for f in fragments if f not in src]
+    code = strip_noncode(src)
+    missing = [f for f in fragments if f not in code]
     if missing:
         raise Drift(
             f"{what}: marker present but hook incomplete, missing "
@@ -119,6 +161,7 @@ def verify_in_method(src: str, method: str, fragments, what: str) -> None:
     a half-wired ON run valid. Same for a lookup branch that drifted
     out of setValueInternal. Missing method = Drift, never a pass.
     """
+    src = strip_noncode(src)
     span = method_span(src, method)
     if not span:
         raise Drift(f"{what}: marker present but {method} not found; "
@@ -318,10 +361,11 @@ def edit_definition(src: str) -> str:
         # keep skipped neighbours + null FastMap, while the other
         # path still logs 'engaged'. A file-wide count==2 passed
         # with both calls duplicated in the multi-property path.
+        code = strip_noncode(src)
         for method in ("createMultiPropertyStates",
                        "createSinglePropertyStates"):
-            span = method_span(src, method)
-            calls = (src[span[0]:span[1]].count(
+            span = method_span(code, method)
+            calls = (code[span[0]:span[1]].count(
                 "patatasInitFastMap(patatasStates);") if span else 0)
             if calls != 1:
                 raise Drift(

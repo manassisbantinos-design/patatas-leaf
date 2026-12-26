@@ -189,13 +189,36 @@ def main():
             assert "hook incomplete" in r.stderr, r.stderr
             path.write_text(good)
 
+        # Commented-out hook: every fragment survives verbatim as
+        # comment text, so substring verify passed while the code
+        # does nothing (lookup falls through to cleared neighbours;
+        # setter never assigns = null FastMap). Verify must run on
+        # comment-stripped code, not raw text.
+        for path, good, old, new in [
+                (holder, good_holder,
+                 "return this.patatasFastMap.neighbour(this.patatasIndex, "
+                 "propertyIndex, valueIndex);",
+                 "// return this.patatasFastMap.neighbour(this.patatasIndex, "
+                 "propertyIndex, valueIndex);"),
+                (definition, good_def,
+                 "state.patatasFastMap = map;",
+                 "/* state.patatasFastMap = map; */")]:
+            broken = good.replace(old, new, 1)
+            assert broken != good, old
+            path.write_text(broken)
+            r = run(root)
+            assert r.returncode == 2, \
+                f"commented-out {old!r} must fail loud: {r.stdout}"
+            assert "hook incomplete" in r.stderr, r.stderr
+            path.write_text(good)
+
         r = run(root)  # restored sources still idempotent
         assert r.returncode == 0 and "already applied" in r.stdout
 
     print("OK: apply/idempotent/check/partial-holder/partial-definition/"
           "partial-setter/nullcheck/clear/index-decl/both-in-multi/"
           "gate-negation/return-strip/fallback/skip-return/sizes/"
-          "valueindex/helper-returns")
+          "valueindex/helper-returns/commented-out")
     return 0
 
 

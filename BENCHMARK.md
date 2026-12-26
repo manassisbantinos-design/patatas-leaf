@@ -32,6 +32,14 @@ to CSV, keeps per-run logs. Heap (jcmd) and TPS (console `tps`)
 capture are best-effort placeholders marked TODO-VERIFY in the
 script — verify formats on the first real Patatas Leaf jar before
 quoting numbers. `--dry-run` prints the plan. No run yet: no jar.
+CSV provenance (2026-12-26, appended after legacy columns):
+`world,seed,engage_log,state_wiring` — seed from the world's
+`world_gen_settings.dat`/`level.dat` NBT, else `level-seed` config,
+else empty (compare INCOMPLETE, never invented); engage/state from
+boot-log grep (`Ferrite FastMap engaged`/`off`). Same columns in
+`ferrite-ab.sh` (old append-only header auto-upgraded in place).
+Gate check: `python3 scripts/benchmark-compare.py <csv>`; fixture:
+`bash scripts/test_benchmark_ab_csv.sh` (synthetic, no boot).
 
 ## VM runner (2026-12-25)
 `scripts/benchmark-vm.sh [--runs N] [--idle-seconds 30] [--heap 700M]`

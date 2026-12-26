@@ -6,9 +6,16 @@ ported inside — Lithium (18 patches already in Leaf, audit for
 gaps), FerriteCore FastMap, Krypton network, ModernFix server
 subset, C2ME chunk multithread, ScalableLux lighting, Noisium
 worldgen, ThreadTweak scheduling, AllTheLeaks vanilla-common
-fixes. (C2ME/ScalableLux/Noisium are config+prototype only, NOT
-wired into the chunk/light/worldgen engines yet: default off, and
-`enabled=true` is currently a no-op with a boot warn.) ImmediatelyFast is client-only rendering, skipped
+fixes. (NOT-WIRED boosts: C2ME, ScalableLux and Noisium are
+config+prototype only, NOT wired into the chunk/light/worldgen
+engines yet: default off, and `enabled=true` is currently a
+no-op with a boot warn. ThreadTweak is wired (CI
+`scripts/apply-core-wiring.py` -> Folia async executor pool
+sizing + optional thread priority; virtual threads bypass both,
+`big-cores` still has no consumer). Lithium here is audit
+surface only, no tick wiring; Leaf already ships
+Lithium-derived patches. All boosts default off; no gain is
+proven yet.) ImmediatelyFast is client-only rendering, skipped
 server-side. Paired with Patatas Java (native Android ARM
 OpenJDK fork, GC tuning) in the patatas-java repo.
 
@@ -18,19 +25,21 @@ Goal: port FerriteCore's **server-side** RAM optimisations (FastMap
 blockstate neighbours first) into a Leaf fork, so PatatasMC's Leaf
 engine gets Ferrite-style RAM savings without Fabric.
 
-**Status (2026-12-26): usable-candidate, not proven/stable.**
-Latest pushed Leaf head `1e2294b` (2026-12-26 ~10:44 EET push);
-CI #34 succeeded with artifacts (as of 2026-12-26 11:44 EET).
-Previous head `3b66d76`
-had CI #33 succeeded (CI #32 succeeded at `b388d8b`, workflow
-gate on the full prototype test suite).
+**Status (2026-12-26): not proven usable/stable, no proven gain.**
+Leaf head `73eba9c` (2026-12-26 12:44 EET push) had CI #35
+succeeded with artifacts (checked 2026-12-26 13:44 EET).
+Previous head `1e2294b` had CI #34 succeeded with artifacts
+(checked 2026-12-26 12:44 EET); before that `3b66d76` CI #33
+succeeded (CI #32 succeeded at `b388d8b`, workflow gate on the
+full prototype test suite).
 Boosts are default-off — CI green does not mean any boost is
 enabled, benchmark-proven, or phone/boot-verified as stable.
-Paired Patatas Java latest pushed head `76758f5`, CI #22
-succeeded (checked 2026-12-26 12:44 EET; previous head `dc8aa22`
-CI #21 succeeded,
-CI #20 failed at the verify gate); likewise unpublished and
-phone-unverified. Nothing published.
+Paired Patatas Java head `96cc1ac`
+(2026-12-26 12:44 EET push), its CI #23 still running
+as of 13:44 EET; previous head `76758f5` CI #22 succeeded
+(checked 2026-12-26 12:44 EET; before that `dc8aa22` CI #21
+succeeded, CI #20 failed at the verify gate); likewise
+unpublished and phone-unverified. Nothing published.
 Upstream checkouts under `upstream/` (Leaf `ver/26.1.2`,
 FerriteCore `26.1`, shallow clones, 2026-12-25) are reference
 reading only. Repos are public on GitHub (manassisbantinos-design/patatas-leaf);

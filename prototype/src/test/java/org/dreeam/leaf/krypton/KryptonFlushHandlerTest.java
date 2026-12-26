@@ -107,6 +107,36 @@ public final class KryptonFlushHandlerTest {
             check(h.queuedBytes() == 0, "queue drained on removal");
             ch.close();
         }
+        // Reentrant write during the timer's ctx.flush() (write-
+        // completion listener sending the next packet): the new
+        // held packet must arm a fresh timer, not strand behind
+        // the still-running timer future (isDone false mid-task).
+        {
+            KryptonFlushHandler h = new KryptonFlushHandler(
+                new KryptonFlushConsolidator(true, 8192, 30_000_000L));
+            h.setPlayState(true);
+            EmbeddedChannel ch = new EmbeddedChannel(h);
+            boolean[] sent = {false};
+            ch.write(bytes(10), ch.newPromise()).addListener(f -> {
+                if (!sent[0]) {
+                    sent[0] = true;
+                    ch.write(bytes(10));
+                }
+            });
+            ch.runPendingTasks();
+            check(ch.readOutbound() == null, "first packet held");
+            Thread.sleep(80);
+            ch.runScheduledPendingTasks(); // timer flush + listener
+            ch.runPendingTasks();
+            check(ch.readOutbound() != null, "timer flushes first");
+            Thread.sleep(80);
+            ch.runScheduledPendingTasks(); // second packet's timer
+            ch.runPendingTasks();
+            check(ch.readOutbound() != null,
+                "reentrant held packet flushed by fresh timer");
+            check(h.queuedBytes() == 0, "queue drained after reentry");
+            ch.close();
+        }
         System.out.println("KryptonFlushHandlerTest OK");
     }
 }

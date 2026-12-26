@@ -18,6 +18,14 @@
 # waits for the "Done (" line, idles, samples RSS, tries heap/TPS
 # capture, then stops the server via console "stop".
 #
+# CSV: legacy columns first (flag,run,boot_seconds,idle_rss_kb,
+# heap_used,tps,log), then provenance world,seed,engage_log,
+# state_wiring for benchmark-compare.py gates. Seed is read from the
+# world's world_gen_settings.dat/level.dat NBT, else level-seed in
+# server.properties, else left empty (compare -> INCOMPLETE, never
+# invented). engage_log/state_wiring come from grepping the boot log
+# for 'Ferrite FastMap engaged' / 'Ferrite FastMap off'.
+#
 # RAM GUARD: aborts loud (exit 3) before any boot — and before a
 # --dry-run plan is printed — when MemAvailable (/proc/meminfo) is
 # below heap + 512MiB margin for JVM native memory/OS/other procs.
@@ -50,7 +58,7 @@ while [ $# -gt 0 ]; do
         --config-file) CONFIG_FILE="$2"; shift 2 ;;
         --out) OUT="$2"; shift 2 ;;
         --dry-run) DRY_RUN=1; shift ;;
-        -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+        -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,"");print;next} {exit}' "$0"; exit 0 ;;
         *) echo "unknown arg: $1" >&2; exit 2 ;;
     esac
 done
@@ -73,6 +81,156 @@ validate_int_range() {  # name value min max
 RUNS="$(validate_int_range --runs "$RUNS" 1 100)" || exit 2
 IDLE_SECONDS="$(validate_int_range --idle-seconds "$IDLE_SECONDS" 0 86400)" || exit 2
 BOOT_TIMEOUT="$(validate_int_range --boot-timeout "$BOOT_TIMEOUT" 1 86400)" || exit 2
+
+# BEGIN bench-provenance helpers (extracted by test_benchmark_ab_csv.sh)
+# Provenance columns are APPENDED after the legacy columns, so old
+# positional consumers and legacy CSVs keep working (compare.py reads
+# by name). world = absolute source dir copied per run; seed = actual
+# world seed from world_gen_settings.dat/level.dat NBT (python3
+# stdlib), falling back to level-seed grep in server.properties, else
+# EMPTY (never invented: compare.py then reports INCOMPLETE);
+# engage_log = Ferrite FastMap line grepped from the boot log
+# ('engaged' preferred, so an off run that engaged is caught);
+# state_wiring = normalized engaged/off/unverified/missing phrase.
+CSV_HEADER="flag,run,boot_seconds,idle_rss_kb,heap_used,tps,log,world,seed,engage_log,state_wiring"
+
+# Echo one CSV field, always quoted, internal quotes doubled (RFC 4180).
+csv_field() {
+    local v="$1"
+    v="${v//\"/\"\"}"
+    printf '"%s"' "$v"
+}
+
+# Echo the seed stored in the world itself, or nothing. Modern Leaf
+# keeps it as data.seed in dimensions/.../world_gen_settings.dat
+# (level.dat has no seed); older worlds use Data.WorldGenSettings.seed
+# or Data.RandomSeed in level.dat. Any parse failure -> empty.
+extract_seed_from_world() {
+    local world="$1" f seed
+    command -v python3 >/dev/null 2>&1 || return 0
+    for f in \
+        "$world/dimensions/minecraft/overworld/data/minecraft/world_gen_settings.dat" \
+        "$world/data/minecraft/world_gen_settings.dat" \
+        "$world/level.dat"; do
+        [ -f "$f" ] || continue
+        seed="$(python3 - "$f" <<'PY'
+import gzip, struct, sys
+try:
+    d = gzip.open(sys.argv[1], 'rb').read(1 << 24)
+except Exception:
+    sys.exit(0)
+pos = 0
+def take(n):
+    global pos
+    if n < 0 or pos + n > len(d):
+        raise ValueError
+    b = d[pos:pos + n]; pos += n; return b
+def num(fmt):
+    return struct.unpack(fmt, take(struct.calcsize(fmt)))[0]
+def name():
+    return take(num('>H')).decode('utf-8', 'replace')
+found = {}
+def payload(t, path):
+    if t == 1: v = num('>b')
+    elif t == 2: v = num('>h')
+    elif t == 3: v = num('>i')
+    elif t == 4: v = num('>q')
+    elif t == 5: v = num('>f')
+    elif t == 6: v = num('>d')
+    elif t == 7: take(num('>i')); return
+    elif t == 8: v = name()
+    elif t == 9:
+        et = num('>b'); n = num('>i')
+        if n < 0 or n > 1000000: raise ValueError
+        for _ in range(n): payload(et, path)
+        return
+    elif t == 10:
+        while True:
+            tt = num('>b')
+            if tt == 0: break
+            nm = name(); payload(tt, path + '/' + nm if path else nm)
+        return
+    elif t == 11: take(4 * num('>i')); return
+    elif t == 12: take(8 * num('>i')); return
+    else: raise ValueError(t)
+    if path.rsplit('/', 1)[-1] in ('seed', 'RandomSeed') \
+            and isinstance(v, int):
+        found.setdefault(path, v)
+try:
+    t = num('>b'); name(); payload(t, '')
+except Exception:
+    sys.exit(0)
+for p in ('data/seed', 'Data/WorldGenSettings/seed',
+          'Data/RandomSeed', 'seed'):
+    if p in found:
+        print(found[p]); break
+PY
+)" || seed=""
+        if [ -n "$seed" ]; then printf '%s' "$seed"; return 0; fi
+    done
+    return 0
+}
+
+# Echo level-seed from the first config candidate that sets it, or
+# nothing. Only a fallback: for an already-generated world the NBT
+# seed above is the truth, level-seed only seeds new worlds.
+extract_seed_from_config() {
+    local f seed
+    for f in "$@"; do
+        [ -f "$f" ] || continue
+        seed="$(grep -m1 -E '^[[:space:]]*level-seed[[:space:]]*[:=]' "$f" \
+            2>/dev/null | sed 's/^[^:=]*[:=][[:space:]]*//; s/[[:space:]]*$//' \
+            | tr -d '\r' || true)"
+        if [ -n "$seed" ]; then printf '%s' "$seed"; return 0; fi
+    done
+    return 0
+}
+
+# extract_seed <world-dir> [server.properties candidates...]
+extract_seed() {
+    local world="$1" seed
+    shift
+    seed="$(extract_seed_from_world "$world")"
+    [ -n "$seed" ] || seed="$(extract_seed_from_config "$@")"
+    printf '%s' "$seed"
+}
+
+# Echo the Ferrite FastMap boot-log line, or nothing. 'engaged' is
+# preferred over any other Ferrite line: on an off run its presence
+# must surface so compare.py rejects the row, and on an on run it is
+# the State-wiring proof (a bare flag 'on' line is not).
+extract_engage_log() {
+    local log="$1" line=""
+    [ -f "$log" ] || return 0
+    line="$(grep -m1 'Ferrite FastMap engaged' "$log" 2>/dev/null || true)"
+    [ -n "$line" ] || \
+        line="$(grep -m1 'Ferrite FastMap' "$log" 2>/dev/null || true)"
+    printf '%s' "${line%$'\r'}"
+}
+
+# Normalized wiring state; the engaged/off phrases match compare.py's
+# gate substrings, so this column alone would also satisfy it.
+state_wiring_for() {
+    case "$1" in
+        *'Ferrite FastMap engaged'*) printf 'Ferrite FastMap engaged' ;;
+        *'Ferrite FastMap off'*)     printf 'Ferrite FastMap off' ;;
+        '')                          printf 'missing' ;;
+        *)                           printf 'unverified' ;;
+    esac
+}
+
+# emit_csv_row flag run boot_seconds idle_rss_kb heap_used tps log \
+#              world seed engage_log state_wiring
+# Text fields are csv_field-quoted (raw jcmd/console/log lines and
+# paths can contain '"' or ','); numeric/flag fields stay bare as in
+# the legacy format.
+emit_csv_row() {
+    printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
+        "$1" "$2" "$3" "$4" "$(csv_field "$5")" "$(csv_field "$6")" \
+        "$(csv_field "$7")" "$(csv_field "$8")" "$(csv_field "$9")" \
+        "$(csv_field "${10}")" "$(csv_field "${11}")"
+}
+# END bench-provenance helpers
 
 # --- RAM guard -------------------------------------------------------
 # The dev VM has had ~486MB MemAvailable while the default heap is 1G:
@@ -149,6 +307,8 @@ if [ "$DRY_RUN" -eq 1 ]; then
     echo "  matrix: ferrite-fastmap=false x$RUNS, then =true x$RUNS (same world copy each)"
     echo "  metrics per run: boot_seconds, idle_rss_kb, heap_used (jcmd, TODO-VERIFY),"
     echo "                   tps (console 'tps', TODO-VERIFY), boot log kept per run"
+    echo "  provenance cols: world, seed (world NBT, else level-seed config, else empty),"
+    echo "                   engage_log + state_wiring (Ferrite FastMap log grep)"
     echo "  output CSV: $OUT"
     exit 0
 fi
@@ -160,17 +320,17 @@ fi
 command -v "$JAVA_BIN" >/dev/null || { echo "java not found: $JAVA_BIN" >&2; exit 2; }
 
 JAR_ABS="$(cd "$(dirname "$JAR")" && pwd)/$(basename "$JAR")"
-echo "flag,run,boot_seconds,idle_rss_kb,heap_used,tps,log" > "$OUT"
-
-# Echo one CSV field, always quoted, internal quotes doubled (RFC 4180).
-# heap_used/tps are raw jcmd/console lines and $log derives from
-# TMPDIR: any of them can contain '"' or ',' — unescaped, that shifts
-# every later column and silently corrupts the row for compare.py.
-csv_field() {
-    local v="$1"
-    v="${v//\"/\"\"}"
-    printf '"%s"' "$v"
-}
+WORLD_ABS="$(cd "$WORLD" && pwd)"
+# Same source world copy every run, so provenance is resolved once.
+SEED="$(extract_seed "$WORLD" "$(dirname "$WORLD")/server.properties" \
+    "./server.properties" "$WORLD/server.properties")"
+if [ -n "$SEED" ]; then
+    echo "provenance: world=$WORLD_ABS seed=$SEED"
+else
+    echo "WARN: seed not found in world NBT or level-seed config;" >&2
+    echo "      seed column left empty (compare.py will say INCOMPLETE)" >&2
+fi
+echo "$CSV_HEADER" > "$OUT"
 
 # Set performance.ferrite-fastmap in a YAML config copy. Handles the
 # nested form:
@@ -266,13 +426,22 @@ run_once() {
     done
     if [ -z "$boot_seconds" ]; then
         echo "ERROR: server did not reach Done (flag=$flag run=$run); see $log" >&2
-        printf '%s,%s,BOOT_FAILED,,,,%s\n' "$flag" "$run" "$(csv_field "$log")" >> "$OUT"
+        local engage_fail
+        engage_fail="$(extract_engage_log "$log")"
+        emit_csv_row "$flag" "$run" BOOT_FAILED "" "" "" "$log" \
+            "$WORLD_ABS" "$SEED" "$engage_fail" \
+            "$(state_wiring_for "$engage_fail")" >> "$OUT"
         exec 3>&-
         terminate_pid "$pid"
         return 1
     fi
-    grep -m1 'Ferrite FastMap' "$log" || \
+    local engage_log
+    engage_log="$(extract_engage_log "$log")"
+    if [ -n "$engage_log" ]; then
+        echo "$engage_log"
+    else
         echo "WARN: no '[PatatasLeaf] Ferrite FastMap' boot line in $log (patch missing?)"
+    fi
     echo "boot: ${boot_seconds}s; idling ${IDLE_SECONDS}s"
     sleep "$IDLE_SECONDS"
 
@@ -305,9 +474,12 @@ run_once() {
     # No-op if already exited; SIGTERM->SIGKILL if stop was ignored.
     terminate_pid "$pid"
 
-    printf '%s,%s,%s,%s,%s,%s,%s\n' "$flag" "$run" "$boot_seconds" \
-        "${rss_kb:-n/a}" "$(csv_field "$heap_used")" \
-        "$(csv_field "$tps")" "$(csv_field "$log")" >> "$OUT"
+    # Re-grep at the end: 'engaged' fires on first FastMap-backed
+    # state construction, which may happen after Done / during idle.
+    engage_log="$(extract_engage_log "$log")"
+    emit_csv_row "$flag" "$run" "$boot_seconds" "${rss_kb:-n/a}" \
+        "$heap_used" "$tps" "$log" "$WORLD_ABS" "$SEED" \
+        "$engage_log" "$(state_wiring_for "$engage_log")" >> "$OUT"
     echo "done: flag=$flag run=$run boot=${boot_seconds}s rss=${rss_kb:-n/a}KB log=$log"
     echo "     (world copy + log kept in $work for inspection; delete manually)"
 }
@@ -330,8 +502,9 @@ echo
 echo "Results: $OUT"
 cat "$OUT"
 echo
-echo "Compare medians per flag (BENCHMARK.md pass criteria: idle RSS"
-echo "lower by >=20MB with flag on, TPS >= baseline-0.2, boot not slower)."
+echo "Compare medians per flag: python3 scripts/benchmark-compare.py $OUT"
+echo "(BENCHMARK.md pass criteria: idle RSS lower by >=20MB with flag"
+echo "on, TPS >= baseline-0.2, boot not slower; world/seed/engage gates)."
 echo "Heap/TPS columns are TODO-VERIFY placeholders until checked on a"
 echo "real Patatas Leaf jar — do not quote them as measurements yet."
 # Matrix completed, but any failed run keeps the overall exit nonzero.

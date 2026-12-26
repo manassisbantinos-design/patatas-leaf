@@ -111,11 +111,14 @@ public final class KryptonFlushHandler extends ChannelDuplexHandler {
 
     @Override
     public void channelInactive(ChannelHandlerContext ctx) {
+        // Cancel before flush, as in handlerRemoved: a reentrant
+        // write during ctx.flush() must not see the stale timer,
+        // skip arming, and then have that timer cancelled under it.
+        cancelTimer();
         if (consolidator.onChannelInactive()
                 == KryptonFlushConsolidator.Decision.FLUSH) {
             ctx.flush();
         }
-        cancelTimer();
         ctx.fireChannelInactive();
     }
 
@@ -141,6 +144,12 @@ public final class KryptonFlushHandler extends ChannelDuplexHandler {
         }
         try {
             timer = ctx.executor().schedule(() -> {
+                // Clear before flushing: while this task runs its
+                // future is not done yet, so a reentrant write from
+                // a write-completion listener during ctx.flush()
+                // would see a live timer, skip arming, and strand
+                // its held packet with no timer ever firing.
+                timer = null;
                 if (consolidator.onTimer()
                         == KryptonFlushConsolidator.Decision.FLUSH) {
                     ctx.flush();

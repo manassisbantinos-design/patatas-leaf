@@ -6,9 +6,10 @@ import org.dreeam.leaf.krypton.KryptonConfig;
 
 // Patatas Leaf: Krypton (LGPL-3.0-only upstream) network delta config.
 // Auto-discovered by LeafConfig package scan. Default off = stock
-// Leaf Netty path (A/B + rollback). NOTE: flag + policy sources
-// compile into paperclip; Netty handler wiring is the next step,
-// not yet applied. Join + Bedrock/Geyser smoke tests gate enable.
+// Leaf Netty path (A/B + rollback). NOTE: handler IS wired in CI
+// (scripts/apply-krypton-nms.py, Connection hook): installed only
+// when enabled AND protocol=PLAY, removed+flushed on non-PLAY.
+// Join + Bedrock/Geyser smoke tests still gate enabling the flag.
 public class KryptonNetwork extends ConfigModules {
 
     public String getBasePath() {

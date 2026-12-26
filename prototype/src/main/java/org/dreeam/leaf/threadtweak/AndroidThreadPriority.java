@@ -76,6 +76,10 @@ public final class AndroidThreadPriority {
             throw new IllegalArgumentException("cores/bigCores");
         }
         if (bigCores == 0 || bigCores == cores) return 0L; // homogeneous
+        // A long mask cannot name cpu >= 64, and 1L << cores wraps
+        // mod 64 in Java, yielding a wrong (non-zero) mask. No
+        // affinity beats pinning to the wrong cores.
+        if (cores > 64) return 0L;
         long all = cores == 64 ? -1L : (1L << cores) - 1;
         long big = all & (~0L << (cores - bigCores));
         long little = all & ~big;

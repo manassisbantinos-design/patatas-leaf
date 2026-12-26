@@ -1,6 +1,7 @@
 // Patatas Leaf prototype — ModernFix (LGPL-3.0-only upstream) server
-// subset only. NOT wired into startup/reload yet: pure policy logic,
-// unit-tested, benchmark-gated. Headline ModernFix wins are client
+// subset only. Done hook wired in CI
+// (scripts/apply-modernfix-nms.py, no-op when off); policy logic
+// here stays unit-tested, benchmark-gated. Headline ModernFix wins are client
 // models + Forge mod loading — neither exists on Leaf, so only
 // registry/datapack laziness, reload-cache sizing and memory-trim
 // thresholds are ported here. Default off = stock Leaf behaviour.

@@ -113,11 +113,18 @@ def edit_holder(src: str) -> str:
     if MARKER in src:
         verify_applied(src, [
             "public org.dreeam.leaf.ferrite.FastMap<S> patatasFastMap;",
-            "patatasPropertyKeys()",
-            "patatasClearNeighbors()",
+            "public int patatasIndex = -1;",
+            "return this.propertyKeys;",
+            # Body, not just the method name: an emptied clear leaves
+            # the neighbour table retained (the RAM this hook saves).
+            "this.neighbors = null;",
+            # Null-check, not just the lookup: unconditional FastMap
+            # branch NPEs flag-off / singleton (patatasFastMap null).
+            "if (this.patatasFastMap != null) {",
             "this.patatasFastMap.neighbour(this.patatasIndex, "
             "propertyIndex, valueIndex)",
             "FastMapHooks.constructionEnabled()",
+            "&& !this.isSingletonState()) {",
         ], "StateHolder")
         return src
     # 1. Fields + package-private accessors after the owner field.
@@ -245,6 +252,13 @@ def edit_definition(src: str) -> str:
         verify_applied(src, [
             "void patatasInitFastMap(",
             "int patatasValueIndex(",
+            "org.dreeam.leaf.ferrite.FastMapHooks.constructionEnabled()",
+            "if (keys.length == 0) {",
+            "org.dreeam.leaf.ferrite.FastMapHooks.initialize(states, sizes,",
+            # Setter body: neighbours are skipped/cleared, so a
+            # stripped assignment = null FastMap -> NPE on with().
+            "state.patatasFastMap = map;",
+            "state.patatasIndex = index;",
             "state.patatasClearNeighbors();",
         ], "StateDefinition")
         # Both creation paths must call the helper; one missing call

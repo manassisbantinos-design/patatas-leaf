@@ -20,6 +20,9 @@
 # jar <server-dir>/leaf-upstream/leaf-server/build/libs/
 # leaf-paperclip-*.jar, java ~/workspace/tools/jdk-*/bin/java.
 # Extra JVM flags: EXTRA_JAVA_FLAGS="-Dpatatas.ferrite-fastmap=true"
+# RAM guard: an explicit --heap also needs MemAvailable >= heap +
+# 512MiB margin (real run aborts exit 3, dry-run warns), same margin
+# rule as benchmark-ab.sh; dynamic heap reserves it by construction.
 set -euo pipefail
 
 SERVER_DIR="$HOME/workspace/patatas-leaf-test"
@@ -35,6 +38,11 @@ DRY_RUN=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
+        --server-dir|--jar|--java|--heap|--runs|--idle-seconds|\
+        --boot-timeout|--out)
+            [ $# -ge 2 ] || { echo "ERROR: $1 needs a value" >&2; exit 2; } ;;
+    esac
+    case "$1" in
         --server-dir) SERVER_DIR="$2"; shift 2 ;;
         --jar) JAR="$2"; shift 2 ;;
         --java) JAVA_BIN="$2"; shift 2 ;;
@@ -49,6 +57,54 @@ while [ $# -gt 0 ]; do
         *) echo "unknown arg: $1" >&2; exit 2 ;;
     esac
 done
+
+# Validate numeric args up front (exit 2), as benchmark-ab.sh does:
+# unvalidated, --runs 0/abc made seq produce no runs and the script
+# exited 0 with a header-only CSV (fake success, verified); --idle-
+# seconds abc failed only after a real boot; --boot-timeout 0/abc
+# skipped the Done wait and killed a healthy server as BOOT_FAILED.
+validate_int_range() {  # name value min max; echoes normalized value
+    local name="$1" value="$2" min="$3" max="$4"
+    if ! [[ "$value" =~ ^[0-9]+$ ]] || [ "${#value}" -gt 6 ] \
+        || [ "$((10#$value))" -lt "$min" ] || [ "$((10#$value))" -gt "$max" ]; then
+        echo "ERROR: $name must be an integer in [$min, $max], got '$value'" >&2
+        return 1
+    fi
+    echo "$((10#$value))"
+}
+RUNS="$(validate_int_range --runs "$RUNS" 1 100)" || exit 2
+IDLE_SECONDS="$(validate_int_range --idle-seconds "$IDLE_SECONDS" 0 86400)" || exit 2
+BOOT_TIMEOUT="$(validate_int_range --boot-timeout "$BOOT_TIMEOUT" 1 86400)" || exit 2
+
+# Echo heap size in kB, or return 1 if unparseable (JVM syntax:
+# integer + optional g/G, m/M, k/K suffix; no suffix means bytes).
+# An explicit heap was previously passed unchecked to -Xmx: --heap
+# abc died inside the JVM after the server-dir copy, and --heap 100G
+# had no RAM guard at all (only dynamic reserved a margin).
+parse_heap_kb() {
+    local raw="$1" num suffix
+    [[ "$raw" =~ ^([0-9]+)([gGmMkK]?)$ ]] || return 1
+    num="${BASH_REMATCH[1]}"; suffix="${BASH_REMATCH[2]}"
+    [ "${#num}" -le 12 ] || return 1  # kB product cannot overflow 64-bit
+    num=$((10#$num))   # 10# : leading zeros are not octal here
+    [ "$num" -gt 0 ] || return 1
+    case "$suffix" in
+        g|G) echo $((num * 1024 * 1024)) ;;
+        m|M) echo $((num * 1024)) ;;
+        k|K) echo "$num" ;;
+        "")  echo $(((num + 1023) / 1024)) ;;  # bytes, ceil to kB
+    esac
+}
+EXPLICIT_HEAP=0; HEAP_KB=""
+if [ "$HEAP" != dynamic ]; then
+    EXPLICIT_HEAP=1
+    HEAP_KB="$(parse_heap_kb "$HEAP")" || {
+        echo "ERROR: invalid --heap '$HEAP' (want dynamic, 700M, 1G, or plain bytes)" >&2
+        exit 2; }
+    # run_once boots with -Xms256M, so a smaller -Xmx cannot start.
+    [ "$HEAP_KB" -ge $((256 * 1024)) ] || {
+        echo "ERROR: --heap '$HEAP' < 256M (boot uses -Xms256M)" >&2; exit 2; }
+fi
 
 [ -d "$SERVER_DIR" ] || { echo "server dir not found: $SERVER_DIR" >&2; exit 2; }
 [ -d "$SERVER_DIR/cache" ] || {
@@ -93,6 +149,25 @@ if [ "$HEAP" = dynamic ]; then
             echo "ABORT: capped heap ${HEAP} < 256MB (MemAvailable ${AVAIL_MB}MB); retry when quiet" >&2
             exit 3
         fi
+    fi
+fi
+
+# Explicit heap: same heap+512MiB margin rule as benchmark-ab.sh.
+# Dynamic heap already reserved max(512MB, 25%) above. Dry-run only
+# warns (plan inspection on a starved VM stays possible); a real run
+# aborts exit 3 before copying/booting anything.
+if [ "$EXPLICIT_HEAP" -eq 1 ]; then
+    AVAIL_KB=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+    REQUIRED_KB=$((HEAP_KB + 512 * 1024))
+    if [ -z "$AVAIL_KB" ] || [ "$AVAIL_KB" -lt "$REQUIRED_KB" ]; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            echo "WARNING: MemAvailable ${AVAIL_KB:-unknown}kB < required ${REQUIRED_KB}kB (heap $HEAP + 512MiB margin); a real run would abort" >&2
+        else
+            echo "ABORT: MemAvailable ${AVAIL_KB:-unknown}kB < required ${REQUIRED_KB}kB (heap $HEAP + 512MiB margin); retry when quiet" >&2
+            exit 3
+        fi
+    else
+        echo "RAM guard OK: MemAvailable $((AVAIL_KB / 1024))MiB >= required $((REQUIRED_KB / 1024))MiB (heap $HEAP + 512MiB margin)"
     fi
 fi
 

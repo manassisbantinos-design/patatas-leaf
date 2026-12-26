@@ -1,6 +1,7 @@
 // Patatas Leaf prototype — Krypton (LGPL-3.0-only upstream) network
-// delta, server subset only. NOT wired into Netty yet: pure decision
-// logic, unit-tested, benchmark-gated. Paper/Leaf already carry most
+// delta, server subset only. Wired in CI via
+// scripts/apply-krypton-nms.py (PLAY-only handler install,
+// default off = never installed); policy here stays unit-tested. Paper/Leaf already carry most
 // of Krypton (Velocity/Paper lineage); this is only the missing
 // flush-consolidation + compression-threshold policy. Native
 // libdeflate/cipher need Android ARM64 bionic builds — optional,

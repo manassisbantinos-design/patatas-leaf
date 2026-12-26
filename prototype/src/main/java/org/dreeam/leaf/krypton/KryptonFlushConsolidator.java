@@ -1,8 +1,9 @@
 // Patatas Leaf prototype — Krypton Netty flush-consolidation state
 // machine. Pure Java, no Netty dependency: the real handler is a thin
 // ChannelOutboundHandlerAdapter delegating here, so this logic is
-// unit-testable without a channel. NOT wired yet (see
-// KRYPTON-NETTY-WIRING.md). Default off = stock flush-every-packet.
+// unit-testable without a channel. Wired via KryptonFlushHandler +
+// scripts/apply-krypton-nms.py (see KRYPTON-NETTY-WIRING.md).
+// Default off = handler never installed, stock flush-every-packet.
 //
 // Threading contract: Netty event-loop confined. All methods must be
 // called from the channel's event loop (handler callbacks already
@@ -48,12 +49,14 @@ public final class KryptonFlushConsolidator {
      */
     public Decision onPacket(int packetBytes, boolean urgent, long nowNanos) {
         if (packetBytes < 0) throw new IllegalArgumentException("bytes");
-        if (!enabled || urgent) return flush();
-        long queuedMs = firstQueuedNanos < 0 ? 0
-            : (nowNanos - firstQueuedNanos) / 1_000_000L;
+        // Zero-byte (control/empty) packets are never held: queuedBytes
+        // would stay 0, so nanosUntilFlush/onTimer/onChannelInactive
+        // could never drain them. Flush drains anything held before it.
+        if (!enabled || urgent || packetBytes == 0) return flush();
         boolean go = packetBytes >= flushBytes
             || queuedBytes + packetBytes >= flushBytes
-            || queuedMs * 1_000_000L >= flushDelayNanos && queuedBytes > 0;
+            || (queuedBytes > 0
+                && nowNanos - firstQueuedNanos >= flushDelayNanos);
         if (go) return flush();
         if (queuedBytes == 0) firstQueuedNanos = nowNanos;
         queuedBytes += packetBytes;

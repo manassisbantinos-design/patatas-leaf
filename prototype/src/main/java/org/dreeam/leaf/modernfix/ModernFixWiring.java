@@ -61,7 +61,17 @@ public final class ModernFixWiring {
                 * 1024L * 1024L;
         }
         public synchronized void put(String key, V value, long sizeBytes) {
-            if (sizeBytes > capBytes) return; // oversize: never cache
+            // Negative size would corrupt byte accounting and let the
+            // cache grow past capBytes without ever evicting.
+            if (sizeBytes < 0)
+                throw new IllegalArgumentException("sizeBytes<0: " + sizeBytes);
+            if (sizeBytes > capBytes) { // oversize: never cache
+                // Evict any previous entry for this key, else get()
+                // keeps serving the stale pre-update value.
+                Long old = sizes.remove(key);
+                if (old != null) { map.remove(key); bytes -= old; }
+                return;
+            }
             Long old = sizes.put(key, sizeBytes);
             bytes += sizeBytes - (old == null ? 0 : old);
             map.put(key, value);

@@ -6,9 +6,9 @@ import org.dreeam.leaf.modernfix.ModernFixConfig;
 
 // Patatas Leaf: ModernFix (LGPL-3.0-only upstream) server subset
 // config. Auto-discovered by LeafConfig package scan. Default off =
-// stock Leaf startup/reload (A/B + rollback). NOTE: flag + policy
-// sources compile into paperclip; startup/reload wiring is the
-// next step, not yet applied. Drop if A/B boot/RAM gain <5%.
+// stock Leaf startup/reload (A/B + rollback). NOTE: Done hook IS
+// wired in CI (scripts/apply-modernfix-nms.py,
+// ModernFixWiring.onServerDone, no-op when off). Drop if <5%.
 public class ModernFixSubset extends ConfigModules {
 
     public String getBasePath() {

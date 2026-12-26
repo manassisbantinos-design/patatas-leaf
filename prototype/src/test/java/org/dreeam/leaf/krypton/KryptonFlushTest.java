@@ -45,6 +45,24 @@ public final class KryptonFlushTest {
         eq(Decision.HOLD, x.onPacket(50, false, 0));
         eq(Decision.FLUSH, x.onChannelInactive());
 
+        // Zero-byte packet never held (no timer could drain it);
+        // it flushes anything held before it.
+        var z = new KryptonFlushConsolidator(true);
+        eq(Decision.FLUSH, z.onPacket(0, false, 0));
+        eq(Decision.HOLD, z.onPacket(50, false, 0));
+        eq(Decision.FLUSH, z.onPacket(0, false, 0));
+        eq(0, z.queuedBytes());
+        eq(-1L, z.nanosUntilFlush(0));
+
+        // Latency cap honoured at nanos precision, not whole ms:
+        // fractional-ms and sub-ms caps flush on the next packet.
+        var f = new KryptonFlushConsolidator(true, 8192, 2_500_000L);
+        eq(Decision.HOLD, f.onPacket(50, false, 0));
+        eq(Decision.FLUSH, f.onPacket(50, false, 2_900_000L));
+        var s = new KryptonFlushConsolidator(true, 8192, 500_000L);
+        eq(Decision.HOLD, s.onPacket(50, false, 0));
+        eq(Decision.FLUSH, s.onPacket(50, false, 600_000L));
+
         // Counters for A/B metrics.
         eq(2L, c.packetsHeld());
         if (c.flushes() < 1) throw new AssertionError("flushes");

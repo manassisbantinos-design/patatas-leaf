@@ -30,6 +30,16 @@ public final class ModernFixWiringTest {
             throw new AssertionError("cap held");
         c.put("huge", "x", 100 * mb);
         if (c.get("huge") != null) throw new AssertionError("oversize cached");
+        // oversize update of a cached key must evict the stale entry,
+        // not keep serving it; negative size must not corrupt accounting
+        c.put("k2", "v2-oversize", 100 * mb);
+        if (c.get("k2") != null || c.bytes() != 0)
+            throw new AssertionError("oversize replace left stale entry");
+        boolean rejected = false;
+        try { c.put("neg", "x", -mb); }
+        catch (IllegalArgumentException e) { rejected = true; }
+        if (!rejected || c.get("neg") != null || c.bytes() != 0)
+            throw new AssertionError("negative size accepted");
         // trim hooks: only below 15% free, only when on
         AtomicInteger trims = new AtomicInteger();
         ModernFixWiring.registerTrimHook(trims::incrementAndGet);

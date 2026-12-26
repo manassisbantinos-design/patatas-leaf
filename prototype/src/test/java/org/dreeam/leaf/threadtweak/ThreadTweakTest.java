@@ -41,6 +41,13 @@ public final class ThreadTweakTest {
         assertEq(0L, AndroidThreadPriority.affinityMask(Role.CHUNK_WORKER, 8, 4));
         assertEq(0L, AndroidThreadPriority.affinityMask(Role.MAIN_TICK, 8, 0)); // unknown
         assertEq(0L, AndroidThreadPriority.affinityMask(Role.MAIN_TICK, 8, 8)); // homogeneous
+        // 64 cores exactly: top/bottom halves. >64: long mask cannot
+        // name cpu>=64 (1L<<cores wraps) -> 0 = no affinity, never a
+        // wrong non-zero mask.
+        assertEq(0xFFFFFFFF00000000L, AndroidThreadPriority.affinityMask(Role.MAIN_TICK, 64, 32));
+        assertEq(0x00000000FFFFFFFFL, AndroidThreadPriority.affinityMask(Role.BACKGROUND, 64, 32));
+        assertEq(0L, AndroidThreadPriority.affinityMask(Role.MAIN_TICK, 100, 10));
+        assertEq(0L, AndroidThreadPriority.affinityMask(Role.BACKGROUND, 128, 64));
         try {
             AndroidThreadPriority.affinityMask(Role.MAIN_TICK, 8, 9);
             throw new AssertionError("bigCores>cores accepted");

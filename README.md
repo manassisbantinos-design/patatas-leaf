@@ -17,14 +17,13 @@ blockstate neighbours first) into a Leaf fork, so PatatasMC's Leaf
 engine gets Ferrite-style RAM savings without Fabric.
 
 **Status (2026-12-26): usable-candidate, not proven/stable.**
-Leaf CI #32 succeeded at `b388d8b` (workflow gate on the full
-prototype test suite; previous CI #31 succeeded at `7fde56d`).
+Leaf head `3b66d76`, CI #33 succeeded (previous CI #32 succeeded at
+`b388d8b`, workflow gate on the full prototype test suite).
 Boosts are default-off — CI green does not mean any boost is
 enabled, benchmark-proven, or phone/boot-verified as stable.
-Paired Patatas Java is not green either: its CI #20 failed at the
-verify gate, and it is likewise unpublished and phone-unverified.
-Local fixes for both repos are pending push and are not covered
-by Leaf CI #32 or Java CI #20.
+Paired Patatas Java head `dc8aa22`, CI #21 succeeded (previous
+CI #20 failed at the verify gate); likewise unpublished and
+phone-unverified. Nothing published.
 Upstream checkouts under `upstream/` (Leaf `ver/26.1.2`,
 FerriteCore `26.1`, shallow clones, 2026-12-25) are reference
 reading only. Repos are public on GitHub (manassisbantinos-design/patatas-leaf);

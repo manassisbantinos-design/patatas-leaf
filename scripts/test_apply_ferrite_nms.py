@@ -95,8 +95,33 @@ def main():
         r = run(root)
         assert r.returncode == 2, f"partial definition must fail loud: {r.stdout}"
         assert "expected 2" in r.stderr, r.stderr
+        definition.write_text(good_def)
 
-    print("OK: apply/idempotent/check/partial-holder/partial-definition")
+        # Partial apply: load-bearing lines stripped but marker and
+        # method names survive (setter assignments, null-check, clear
+        # body, index declaration). Each must fail loud, not ship a
+        # half hook: neighbours skipped/cleared + null FastMap = NPE.
+        for path, good, strip in [
+                (definition, good_def, "state.patatasFastMap = map;"),
+                (definition, good_def, "state.patatasIndex = index;"),
+                (holder, good_holder,
+                 "if (this.patatasFastMap != null) {"),
+                (holder, good_holder, "this.neighbors = null;"),
+                (holder, good_holder, "public int patatasIndex = -1;")]:
+            broken = good.replace(strip, "", 1)
+            assert broken != good, strip
+            path.write_text(broken)
+            r = run(root)
+            assert r.returncode == 2, \
+                f"stripped {strip!r} must fail loud: {r.stdout}"
+            assert "hook incomplete" in r.stderr, r.stderr
+            path.write_text(good)
+
+        r = run(root)  # restored sources still idempotent
+        assert r.returncode == 0 and "already applied" in r.stdout
+
+    print("OK: apply/idempotent/check/partial-holder/partial-definition/"
+          "partial-setter/nullcheck/clear/index-decl")
     return 0
 
 

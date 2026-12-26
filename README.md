@@ -16,17 +16,26 @@ Goal: port FerriteCore's **server-side** RAM optimisations (FastMap
 blockstate neighbours first) into a Leaf fork, so PatatasMC's Leaf
 engine gets Ferrite-style RAM savings without Fabric.
 
-**Status: scaffold only. No working fork, no build verified.**
+**Status (2026-12-26): usable-candidate, not proven/stable.**
+Leaf CI #32 succeeded at `b388d8b` (workflow gate on the full
+prototype test suite; previous CI #31 succeeded at `7fde56d`).
+Boosts are default-off — CI green does not mean any boost is
+enabled, benchmark-proven, or phone/boot-verified as stable.
+Paired Patatas Java is not green either: its CI #20 failed at the
+verify gate, and it is likewise unpublished and phone-unverified.
+Local fixes for both repos are pending push and are not covered
+by Leaf CI #32 or Java CI #20.
 Upstream checkouts under `upstream/` (Leaf `ver/26.1.2`,
 FerriteCore `26.1`, shallow clones, 2026-12-25) are reference
-reading only. Repos are public on GitHub (manassisbantinos-design/patatas-leaf,
-CI running); no release jar is published; no jar is bundled into the
+reading only. Repos are public on GitHub (manassisbantinos-design/patatas-leaf);
+no release jar is published, no jar is bundled into the
 PatatasMC app, and FerriteCore is **not** faked on Leaf.
+**No publish without Manassis approval.**
 
 Full assessment (what to port, expected gain, risks, time):
 `~/workspace/patatasmc-app/docs/FERRITE-LEAF.md`. Plan: `PLAN.md`.
 
-## Build requirements (when prototype work starts)
+## Build requirements
 
 - JDK 25 (Leaf 26.1.2), Gradle via the Leaf wrapper, network access
   for Mojang/Paper dependencies, several GB disk.

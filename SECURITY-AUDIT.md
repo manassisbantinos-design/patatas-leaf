@@ -19,6 +19,12 @@ the existing A/B + soak gates.
    explicitly asked max-dynamic; keep for VM tests only, never as
    app default on a phone with other apps. Mitigation if reused:
    cap at available minus fixed reserve (e.g. 256MB).
+   FIXED 2026-12-26: both scripts now cap dynamic heap at
+   MemAvailable − margin max(512MB, 25%) (same rule ferrite-ab.sh
+   already had) and refuse a real boot (exit 3) if the capped heap
+   is <256MB; dry-run warns instead. benchmark-vm.sh also resolved
+   `dynamic` only inside dry-run, so a real default run passed
+   `-Xmxdynamic` — resolution now happens once before both paths.
 2. **Unbounded deferred queue + trim hooks**
    (modernfix/ModernFixWiring.java): QUEUE and TRIM_HOOKS grow
    without cap; a buggy/malicious plugin registering in a loop

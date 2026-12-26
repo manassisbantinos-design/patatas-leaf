@@ -23,7 +23,22 @@ while [ $# -gt 0 ]; do case "$1" in
 [ -n "$JAVA_BIN" ] || JAVA_BIN="$(ls "$HOME"/workspace/tools/jdk-*/bin/java 2>/dev/null | head -1 || echo java)"
 JAR_ABS="$(cd "$(dirname "$JAR")" && pwd)/$(basename "$JAR")"
 [ -n "$OUT" ] || OUT="$HOME/workspace/patatas-leaf/soak-alltheleaks.csv"
-if [ "$HEAP" = dynamic ]; then AVAIL=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo); HEAP="${AVAIL}M"; fi
+# Dynamic heap cap (SECURITY-AUDIT #1, same rule as ferrite-ab.sh):
+# never all of MemAvailable — reserve margin max(512MB, 25%) for JVM
+# non-heap/OS/other agents. Capped heap <256MB = RAM-starved VM:
+# refuse a real boot (exit 3) rather than OOM-kill neighbours over a
+# long soak; dry-run only warns.
+if [ "$HEAP" = dynamic ]; then
+  AVAIL_MB=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
+  MARGIN_MB=$((AVAIL_MB / 4)); [ "$MARGIN_MB" -lt 512 ] && MARGIN_MB=512
+  HEAP_MB=$((AVAIL_MB - MARGIN_MB)); [ "$HEAP_MB" -lt 0 ] && HEAP_MB=0
+  HEAP="${HEAP_MB}M"
+  echo "dynamic heap: MemAvailable ${AVAIL_MB}MB - margin ${MARGIN_MB}MB = $HEAP"
+  if [ "$HEAP_MB" -lt 256 ]; then
+    if [ "$DRY_RUN" = 1 ]; then echo "WARNING: capped heap ${HEAP} < 256MB; a real run would abort (RAM-starved VM)" >&2
+    else echo "ABORT: capped heap ${HEAP} < 256MB (MemAvailable ${AVAIL_MB}MB); retry when quiet" >&2; exit 3; fi
+  fi
+fi
 if [ "$DRY_RUN" = 1 ]; then echo "DRY soak duration=${DURATION_MIN}m warmup=${WARMUP_MIN}m sample=${SAMPLE_SEC}s heap=$HEAP jar=$JAR_ABS out=$OUT threshold=5MB/h"; exit 0; fi
 rss_tree_kb(){ ps -eo pid=,ppid=,rss= | awk -v root="$1" '{ppid[$1]=$2;rss[$1]=$3} END{t=0;q[1]=root;n=1;for(i=1;i<=n;i++){t+=rss[q[i]];for(p in ppid)if(ppid[p]==q[i])q[++n]=p}print t}'; }
 work="$(mktemp -d /tmp/patatas-soak.XXXXXX)"; log="$work/boot.log"; fifo="$work/console.fifo"

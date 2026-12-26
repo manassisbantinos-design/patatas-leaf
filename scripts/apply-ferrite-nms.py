@@ -89,8 +89,36 @@ def sub_once(src, pattern, repl, what, flags=0):
     return out
 
 
+def verify_applied(src: str, fragments, what: str) -> None:
+    """Marker present != fully applied.
+
+    A partially edited generated source (interrupted write, stale CI
+    cache, or an older script version whose marker this version also
+    recognises) would otherwise short-circuit as "idempotent" and
+    ship a jar with half the hook: e.g. neighbours skipped/cleared
+    but no FastMap branch in setValueInternal -> NPE in game, or
+    StateDefinition wired but StateHolder fields missing -> compile
+    error far from the cause. Fail loud (Drift -> context dump)
+    instead of silently succeeding.
+    """
+    missing = [f for f in fragments if f not in src]
+    if missing:
+        raise Drift(
+            f"{what}: marker present but hook incomplete, missing "
+            f"{missing}; restore generated sources (applyAllPatches) "
+            f"and rerun")
+
+
 def edit_holder(src: str) -> str:
     if MARKER in src:
+        verify_applied(src, [
+            "public org.dreeam.leaf.ferrite.FastMap<S> patatasFastMap;",
+            "patatasPropertyKeys()",
+            "patatasClearNeighbors()",
+            "this.patatasFastMap.neighbour(this.patatasIndex, "
+            "propertyIndex, valueIndex)",
+            "FastMapHooks.constructionEnabled()",
+        ], "StateHolder")
         return src
     # 1. Fields + package-private accessors after the owner field.
     #    propertyKeys is private (FerriteCore needs an @Accessor mixin),
@@ -214,6 +242,20 @@ def hook_return(src, method, return_pattern, what):
 
 def edit_definition(src: str) -> str:
     if MARKER in src:
+        verify_applied(src, [
+            "void patatasInitFastMap(",
+            "int patatasValueIndex(",
+            "state.patatasClearNeighbors();",
+        ], "StateDefinition")
+        # Both creation paths must call the helper; one missing call
+        # = that path's states keep skipped neighbours + null FastMap.
+        if src.count("patatasInitFastMap(patatasStates);") != 2:
+            raise Drift(
+                "StateDefinition: marker present but expected 2 "
+                "patatasInitFastMap(patatasStates); calls (multi + "
+                f"single), found "
+                f"{src.count('patatasInitFastMap(patatasStates);')}; "
+                "restore generated sources (applyAllPatches) and rerun")
         return src
     # Multi-property: return ImmutableList.copyOf(states.values());
     src = hook_return(
@@ -277,7 +319,8 @@ def main(argv):
         ctx = dump_context(holder, definition, leaf)
         print(f"ANCHOR DRIFT: {e}\ncontext dumped: {ctx}", file=sys.stderr)
         return 2
-    already = MARKER in holder.read_text()
+    already = (MARKER in holder.read_text()
+               and MARKER in definition.read_text())
     if check:
         print("check OK: anchors match" + (" (already applied)" if already else ""))
         return 0

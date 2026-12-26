@@ -131,7 +131,15 @@ def main(argv):
         path = find(leaf, edit["file"])
         if path is None:
             return dump(leaf, f"missing {edit['file']}", check)
-        src = planned[path] if path in planned else path.read_text(errors="replace")
+        if path in planned:
+            src = planned[path]
+        else:
+            try:
+                # Strict UTF-8: errors="replace" would silently write
+                # U+FFFD back over invalid bytes instead of failing loud.
+                src = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError as exc:
+                return dump(leaf, f"not valid UTF-8: {path}: {exc}", check)
         marks = src.count(marker(edit["id"]))
         anchors = src.count(edit["anchor"])
         if marks == 1 and anchors == 0:
@@ -150,7 +158,7 @@ def main(argv):
         print("core-wiring anchors OK (check only)")
         return 0
     for path in sorted(changed):
-        path.write_text(planned[path])
+        path.write_text(planned[path], encoding="utf-8")
         print(f"core-wiring applied: {path}")
     if not changed:
         print("core-wiring already applied (all per-edit markers present)")
@@ -163,7 +171,7 @@ def dump(leaf, why, check=False):
         print(f"FAIL: {why}", file=sys.stderr)
         return 2
     out = leaf / "core-wiring-context.txt"
-    out.write_text(f"anchor drift: {why}\n")
+    out.write_text(f"anchor drift: {why}\n", encoding="utf-8")
     print(f"FAIL: {why}; context -> {out}", file=sys.stderr)
     return 2
 

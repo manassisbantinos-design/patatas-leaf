@@ -15,7 +15,9 @@ Any non-PLAY outbound setup (e.g. PLAY -> configuration
 reconfiguration) removes the handler on the eventLoop; removal
 flushes held PLAY bytes first (handlerRemoved), so configuration
 traffic is never held and packet order is preserved.
-Scheduled on channel eventLoop (pipeline mutation thread-safe).
+Runs on channel eventLoop (pipeline mutation thread-safe): sync if
+already on it, so PLAY-exit removal/flush precedes configuration
+writes in the same task; queued via execute() otherwise.
 Handler added with addFirst: outbound writes travel tail->head, so
 head-most handler is LAST outbound stage (after encoder/prepender/
 compression/cipher) and sees framed ByteBuf wire bytes. (Draft 0002
@@ -32,22 +34,29 @@ HELPER = '''
     // PatatasLeaf - Krypton flush consolidation (default off)
     private void patatasInstallKrypton(final ProtocolInfo<?> protocol) {
         if (protocol.id() != ConnectionProtocol.PLAY) {
-            this.channel.eventLoop().execute(() -> {
+            Runnable remove = () -> {
                 var pipeline = this.channel.pipeline();
                 if (pipeline.get(org.dreeam.leaf.krypton.KryptonFlushHandler.HANDLER_NAME) != null) {
                     pipeline.remove(org.dreeam.leaf.krypton.KryptonFlushHandler.HANDLER_NAME);
                 }
-            });
+            };
+            // Sync on eventLoop: removal flush (handlerRemoved) must
+            // precede configuration writes later in this same task;
+            // a queued task would run after them and hold them.
+            if (this.channel.eventLoop().inEventLoop()) remove.run();
+            else this.channel.eventLoop().execute(remove);
             return;
         }
         if (!org.dreeam.leaf.krypton.KryptonConfig.enabled()) return;
-        this.channel.eventLoop().execute(() -> {
+        Runnable install = () -> {
             var pipeline = this.channel.pipeline();
             if (pipeline.get(org.dreeam.leaf.krypton.KryptonFlushHandler.HANDLER_NAME) != null) return;
             var handler = new org.dreeam.leaf.krypton.KryptonFlushHandler();
             handler.setPlayState(true);
             pipeline.addFirst(org.dreeam.leaf.krypton.KryptonFlushHandler.HANDLER_NAME, handler);
-        });
+        };
+        if (this.channel.eventLoop().inEventLoop()) install.run();
+        else this.channel.eventLoop().execute(install);
     }
     // PatatasLeaf - Krypton end
 
@@ -58,7 +67,9 @@ def find(leaf):
     for r in ROOTS:
         p = leaf / r / CONN
         if p.is_file(): return p
-    hits = [p for p in leaf.rglob("Connection.java") if "minecraft-patches" not in p.parts and "network" in p.parts]
+    # Sorted: rglob order is filesystem-dependent; with >1 candidate the
+    # pick must be deterministic across CI runners, not inode order.
+    hits = sorted((p for p in leaf.rglob("Connection.java") if "minecraft-patches" not in p.parts and "network" in p.parts), key=str)
     return hits[0] if hits else None
 
 def dump(leaf, conn, why):
@@ -70,7 +81,10 @@ def dump(leaf, conn, why):
             if "setupOutboundProtocol" in l or "setListenerForServerboundHandshake" in l:
                 lines.append(f"--- line {i+1} ---")
                 lines += [f"{j+1}: {src[j]}" for j in range(max(0,i-3), min(len(src),i+8))]
-    out.write_text("\n".join(lines)+"\n")
+    try:
+        out.write_text("\n".join(lines)+"\n")
+    except OSError as e:  # e.g. leaf dir itself missing: still fail loud, exit 2
+        print(f"FAIL: {why}; context unwritable ({e})", file=sys.stderr); return 2
     print(f"FAIL: {why}; context -> {out}", file=sys.stderr); return 2
 
 def main(argv):
@@ -82,6 +96,27 @@ def main(argv):
     if conn is None: return dump(leaf, None, "Connection.java not found")
     src = conn.read_text()
     if MARKER in src:
+        # Marker alone is not proof: a partial/interrupted edit must
+        # fail loud, not pass as applied. Require both hooks + helper.
+        missing = []
+        if src.count(CALL) != 2: missing.append(f"hook calls={src.count(CALL)}/2")
+        if src.count("private void patatasInstallKrypton") != 1: missing.append("helper")
+        if "// PatatasLeaf - Krypton end" not in src: missing.append("helper end")
+        if "pipeline.addFirst(org.dreeam.leaf.krypton.KryptonFlushHandler.HANDLER_NAME" not in src: missing.append("addFirst")
+        # Helper is inserted verbatim, so its safety gates must be intact:
+        # default-off check (exact negation: inverted gate would install
+        # while OFF), PLAY-only install, non-PLAY removal/flush, the
+        # eventLoop-sync lines (queued removal would hold config traffic),
+        # and the duplicate-install guard.
+        for frag, label in [("if (!org.dreeam.leaf.krypton.KryptonConfig.enabled()) return;", "enabled gate"),
+                            ("protocol.id() != ConnectionProtocol.PLAY", "PLAY gate"),
+                            ("pipeline.remove(org.dreeam.leaf.krypton.KryptonFlushHandler.HANDLER_NAME)", "remove"),
+                            ("handler.setPlayState(true)", "setPlayState"),
+                            ("if (this.channel.eventLoop().inEventLoop()) remove.run();", "remove sync"),
+                            ("if (this.channel.eventLoop().inEventLoop()) install.run();", "install sync"),
+                            ("if (pipeline.get(org.dreeam.leaf.krypton.KryptonFlushHandler.HANDLER_NAME) != null) return;", "dup guard")]:
+            if frag not in src: missing.append(label)
+        if missing: return dump(leaf, conn, "partial Krypton edit, missing: " + ", ".join(missing))
         print(f"already applied: {conn}"); return 0
     # Hook both sync + async outbound setup (0214 AlternativeJoin path)
     pat = re.compile(r"(?m)^([ \t]*)public (?:@Nullable ChannelFuture |void )setupOutboundProtocol(?:Async)?\(final ProtocolInfo<\?> protocol\) \{\n")

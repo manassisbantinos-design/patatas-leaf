@@ -5,7 +5,14 @@ TPS/heap columns TODO-VERIFY upstream; reported, not gated."""
 import csv, statistics, sys
 rows = list(csv.DictReader(open(sys.argv[1] if len(sys.argv) > 1 else "benchmark-results.csv")))
 def med(flag, col):
-    vals = [float(r[col]) for r in rows if r["flag"] == flag and r[col] not in ("", "n/a")]
+    vals = []
+    for r in rows:
+        if r.get("flag") != flag:
+            continue
+        try:  # skip "", "n/a", "BOOT_FAILED" (benchmark-ab.sh failure row), None
+            vals.append(float(r.get(col)))
+        except (TypeError, ValueError):
+            continue
     return statistics.median(vals) if vals else None
 for col in ("boot_seconds", "idle_rss_kb"):
     print(col, "off=", med("false", col), "on=", med("true", col))

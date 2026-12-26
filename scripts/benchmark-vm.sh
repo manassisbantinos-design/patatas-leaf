@@ -6,7 +6,8 @@
 # This script copies an already-booted server dir (cache/ + libraries/
 # + versions/ + world/ present, e.g. ~/workspace/patatas-leaf-test)
 # to a temp dir per run, boots it there with a phone-like heap
-# (default Xmx700M, Kirin 710 test), samples RSS of the whole process
+# (default dynamic = MemAvailable minus margin, see below; pass
+# --heap 700M for the Kirin 710 test), samples RSS of the whole process
 # tree every second, and records boot time, peak RSS and idle RSS.
 # Original server dir is never modified.
 #
@@ -69,10 +70,35 @@ command -v "$JAVA_BIN" >/dev/null 2>&1 || [ -x "$JAVA_BIN" ] || {
 JAR_ABS="$(cd "$(dirname "$JAR")" && pwd)/$(basename "$JAR")"
 [ -n "$OUT" ] || OUT="$HOME/workspace/patatas-leaf/benchmark-vm-results.csv"
 
+# Resolve dynamic ONCE, before dry-run AND real runs (previously only
+# dry-run resolved it, so a real default run passed -Xmxdynamic).
+# Never hand the JVM all of MemAvailable (SECURITY-AUDIT #1, same rule
+# as ferrite-ab.sh): metaspace/direct buffers/thread stacks + OS +
+# other agents live outside -Xmx, so reserve margin =
+# max(512MB, 25% of MemAvailable) and cap heap at the rest. A capped
+# heap under 256MB means the VM is RAM-starved: refuse a real boot
+# (exit 3) instead of OOM-killing neighbours; dry-run only warns.
+if [ "$HEAP" = dynamic ]; then
+    AVAIL_MB=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
+    MARGIN_MB=$((AVAIL_MB / 4))
+    [ "$MARGIN_MB" -lt 512 ] && MARGIN_MB=512
+    HEAP_MB=$((AVAIL_MB - MARGIN_MB))
+    [ "$HEAP_MB" -lt 0 ] && HEAP_MB=0
+    HEAP="${HEAP_MB}M"
+    echo "dynamic heap: MemAvailable ${AVAIL_MB}MB - margin ${MARGIN_MB}MB = $HEAP"
+    if [ "$HEAP_MB" -lt 256 ]; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            echo "WARNING: capped heap ${HEAP} < 256MB; a real run would abort (RAM-starved VM)" >&2
+        else
+            echo "ABORT: capped heap ${HEAP} < 256MB (MemAvailable ${AVAIL_MB}MB); retry when quiet" >&2
+            exit 3
+        fi
+    fi
+fi
+
 if [ "$DRY_RUN" -eq 1 ]; then
     echo "DRY RUN — plan only, nothing booted:"
     echo "  server_dir=$SERVER_DIR jar=$JAR_ABS"
-    if [ "$HEAP" = dynamic ]; then AVAIL=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo); HEAP="$((AVAIL))M"; fi
     echo "  java=$JAVA_BIN heap=$HEAP runs=$RUNS idle=${IDLE_SECONDS}s"
     echo "  extra_flags=${EXTRA_JAVA_FLAGS:-<none>}"
     echo "  metrics: boot_seconds (start->Done), peak_rss_kb (1s tree"

@@ -57,14 +57,38 @@ def method_span(src: str, name: str):
     Matches the DECLARATION (modifiers + return type at line start),
     not call sites, which may appear earlier in the file.
     """
-    m = re.search(
+    patterns = [
         r"(?m)^[ \t]*(?:private|protected|public|static|final|abstract|\s)+"
-        r"[\w<>\[\], ?.]+?\b" + re.escape(name) + r"\s*\(", src)
-    if not m:
-        m = re.search(r"(?m)^[ \t]*[\w<>\[\], ?.]+?\b" + re.escape(name) + r"\s*\(", src)
-    if not m:
-        return None
-    brace = src.find("{", m.end())
+        r"[\w<>\[\], ?.]+?\b" + re.escape(name) + r"\s*\(",
+        r"(?m)^[ \t]*[\w<>\[\], ?.]+?\b" + re.escape(name) + r"\s*\(",
+    ]
+    brace = -1
+    for pattern in patterns:
+        for m in re.finditer(pattern, src):
+            # A call site at line start (patatasInitFastMap(x);)
+            # matches the declaration shape; it is not one if a
+            # ';' ends the statement before any body '{' after the
+            # closing paren. Without this, the span was the NEXT
+            # method's body and scoped verify checked the wrong code.
+            depth = 0
+            close = -1
+            for i in range(m.end() - 1, len(src)):
+                if src[i] == "(":
+                    depth += 1
+                elif src[i] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        close = i
+                        break
+            if close < 0:
+                continue
+            brace = src.find("{", close)
+            semi = src.find(";", close)
+            if brace >= 0 and (semi < 0 or brace < semi):
+                break
+            brace = -1
+        if brace >= 0:
+            break
     if brace < 0:
         return None
     depth = 0
@@ -170,6 +194,55 @@ def verify_in_method(src: str, method: str, fragments, what: str) -> None:
                    f"{what}.{method}")
 
 
+def verify_reachable(src: str, methods, what: str) -> None:
+    """Hook fragments present as live code can still be unreachable.
+
+    An extra unconditional `return ...;` before the hook (lookup,
+    neighbour-skip, patatasInitFastMap call, initialize) leaves
+    every fragment and per-method count intact, so substring
+    verify passed it as idempotent while the hook never runs --
+    or javac rejects the unreachable code far from the cause.
+    Flag only shapes that cannot occur in compilable generated
+    code, so no false positives on legit vanilla guards:
+      - a block-level return (preceded by '{', ';' or '}') with
+        more code before its block's closing '}' (unreachable
+        statement, JLS compile error; case/default excluded);
+      - `if (true) return` / `if (true) { return`, which compiles
+        (conditional) but silently kills everything after it.
+    A semantic conditional early return (e.g. a null guard) is
+    indistinguishable from a legit vanilla guard without the
+    generated context and is deliberately not flagged.
+    """
+    code = strip_noncode(src)
+    for method in methods:
+        span = method_span(code, method)
+        if not span:
+            raise Drift(f"{what}: marker present but {method} not found; "
+                        "restore generated sources (applyAllPatches) and rerun")
+        body = code[span[0]:span[1]]
+        if re.search(r"\bif\s*\(\s*true\s*\)\s*(?:\{\s*)?return\b", body):
+            raise Drift(
+                f"{what}.{method}: if (true) early return makes the "
+                "hook unreachable; restore generated sources "
+                "(applyAllPatches) and rerun")
+        for m in re.finditer(r"\breturn\b[^;{}]*;", body):
+            i = m.start() - 1
+            while i >= 0 and body[i].isspace():
+                i -= 1
+            if i < 0 or body[i] not in "{;}":
+                continue  # conditional: if/else/for/while body, case
+            j = m.end()
+            while j < len(body) and body[j].isspace():
+                j += 1
+            if j < len(body) and body[j] != "}" and not re.match(
+                    r"(?:case|default)\b", body[j:]):
+                raise Drift(
+                    f"{what}.{method}: unreachable code after "
+                    "unconditional return, hook may never run; "
+                    "restore generated sources (applyAllPatches) "
+                    "and rerun")
+
+
 def edit_holder(src: str) -> str:
     if MARKER in src:
         verify_applied(src, [
@@ -207,6 +280,9 @@ def edit_holder(src: str) -> str:
             ".constructionEnabled()",
             "&& !this.isSingletonState()) {\n            return;",
         ], "StateHolder")
+        verify_reachable(src, ["setValueInternal", "initializeNeighbors",
+                               "patatasPropertyKeys",
+                               "patatasClearNeighbors"], "StateHolder")
         return src
     # 1. Fields + package-private accessors after the owner field.
     #    propertyKeys is private (FerriteCore needs an @Accessor mixin),
@@ -373,6 +449,10 @@ def edit_definition(src: str) -> str:
                     f"patatasInitFastMap(patatasStates); call inside "
                     f"{method}, found {calls}; restore generated "
                     "sources (applyAllPatches) and rerun")
+        verify_reachable(src, ["createMultiPropertyStates",
+                               "createSinglePropertyStates",
+                               "patatasInitFastMap", "patatasValueIndex"],
+                         "StateDefinition")
         return src
     # Multi-property: return ImmutableList.copyOf(states.values());
     src = hook_return(

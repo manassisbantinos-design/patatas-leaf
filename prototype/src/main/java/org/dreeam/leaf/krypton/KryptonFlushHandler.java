@@ -60,6 +60,10 @@ public final class KryptonFlushHandler extends ChannelDuplexHandler {
             ctx.write(msg, promise);
             if (held) {
                 ctx.flush();
+            } else {
+                // Unflushed passthrough: the vanilla flush that
+                // later drains it is a real flush and must count.
+                consolidator.onPassthroughWrite();
             }
             return;
         }
@@ -85,17 +89,19 @@ public final class KryptonFlushHandler extends ChannelDuplexHandler {
         // Vanilla flush() is advisory while consolidating small
         // packets; the latency-cap timer / queue-size / urgent paths
         // force the real flush. Nothing held = pass through.
-        if (!playState) {
-            // Outside PLAY a vanilla flush is never swallowed, even
-            // with PLAY bytes still held: drain them now.
-            if (consolidator.queuedBytes() > 0) {
-                cancelTimer();
-                consolidator.onChannelInactive();
-            }
-            ctx.flush();
-        } else if (consolidator.queuedBytes() == 0) {
-            ctx.flush();
+        if (playState && consolidator.queuedBytes() > 0) {
+            return; // swallowed: timer/urgent/size will flush
         }
+        // Outside PLAY a vanilla flush is never swallowed, even
+        // with PLAY bytes still held: drain them now. Count it in
+        // flushes() iff held/passthrough bytes actually drain;
+        // an empty vanilla flush still passes through (bytes
+        // written bypassing this handler) but is not counted.
+        if (consolidator.onChannelInactive()
+                == KryptonFlushConsolidator.Decision.FLUSH) {
+            cancelTimer();
+        }
+        ctx.flush();
     }
 
     @Override
@@ -175,7 +181,9 @@ public final class KryptonFlushHandler extends ChannelDuplexHandler {
         }
     }
 
-    // A/B counters (spark / benchmark export).
+    // A/B counters (spark / benchmark export). flushes() counts
+    // effective flushes only: held or passthrough bytes drained;
+    // empty vanilla flushes are not counted.
     public long packetsHeld() {
         return consolidator.packetsHeld();
     }

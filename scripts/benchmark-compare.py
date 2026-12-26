@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare benchmark-ab.sh CSV: medians per flag + BENCHMARK.md pass gate.
-Pass: idle RSS median >=20MB lower flag-on, boot not slower >5%.
+Pass: idle RSS median >=20MB lower flag-on, boot not slower >5%,
+and (when a tps column exists) TPS median >= baseline - 0.2.
 
 Validity gates (a row failing any is excluded; a side with no valid
 row is INCOMPLETE exit 2, never PASS):
@@ -56,7 +57,8 @@ def valid_rows(flag):
         boot, rss = num(r.get("boot_seconds")), num(r.get("idle_rss_kb"))
         if boot is None or rss is None:
             continue
-        if "tps" in cols and tps_num(r.get("tps")) is None:
+        tps = tps_num(r.get("tps")) if "tps" in cols else None
+        if "tps" in cols and tps is None:
             continue
         engage_col = next((c for c in ("engage_log", "state_wiring")
                            if c in cols), None)
@@ -67,21 +69,21 @@ def valid_rows(flag):
             if flag == "false" and ("Ferrite FastMap off" not in log
                                     or "Ferrite FastMap engaged" in log):
                 continue
-        out.append((boot, rss, r))
+        out.append((boot, rss, r, tps))
     return out
 
 off, on = valid_rows("false"), valid_rows("true")
 
 # Same world/seed across every counted row, when provenance is recorded.
 if cols & {"world", "seed"}:
-    pairs = {(r.get("world"), r.get("seed")) for _, _, r in off + on}
+    pairs = {(r.get("world"), r.get("seed")) for _, _, r, _ in off + on}
     if len(pairs) != 1 or not all(next(iter(pairs), (None, None))):
         print("INCOMPLETE: world/seed mismatch or missing "
               f"(counted pairs: {sorted(map(str, pairs))})")
         sys.exit(2)
 
 def med(valid, idx):
-    vals = [v[idx] for v in valid]
+    vals = [v[idx] for v in valid if v[idx] is not None]
     return statistics.median(vals) if vals else None
 
 for col, idx in (("boot_seconds", 0), ("idle_rss_kb", 1)):
@@ -91,7 +93,14 @@ boot_off, boot_on = med(off, 0), med(on, 0)
 if None in (rss_off, rss_on, boot_off, boot_on):
     print("INCOMPLETE: missing metrics"); sys.exit(2)
 rss_gain_mb = (rss_off - rss_on) / 1024
+tps_off, tps_on = med(off, 3), med(on, 3)
 print(f"idle RSS gain {rss_gain_mb:.1f} MB, boot {boot_off:.1f}s -> {boot_on:.1f}s")
-ok = rss_gain_mb >= 20 and boot_on <= boot_off * 1.05
+# BENCHMARK.md: TPS >= baseline - 0.2. Finite-only checking let a
+# collapsed on-TPS (e.g. 10 vs 20) PASS on RSS gain alone.
+tps_ok = tps_off is None or tps_on >= tps_off - 0.2 - 1e-9
+if tps_off is not None:
+    print(f"tps {tps_off:.1f} -> {tps_on:.1f} (gate >= baseline-0.2: "
+          f"{'ok' if tps_ok else 'FAIL'})")
+ok = rss_gain_mb >= 20 and boot_on <= boot_off * 1.05 and tps_ok
 print("PASS" if ok else "FAIL (keep flag default off)")
 sys.exit(0 if ok else 1)

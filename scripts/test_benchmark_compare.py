@@ -80,6 +80,14 @@ CASES = [
       row("true", tps="n/a"), row("true", run=2)], 0, "PASS"),
     ("real FAIL still FAIL (gain <20MB), exit 1",
      [row("false"), row("true", idle_rss_kb=600000)], 1, "FAIL"),
+    # BENCHMARK.md pass criteria: TPS >= baseline - 0.2. A finite but
+    # collapsed on-TPS must not PASS on RSS gain alone.
+    ("tps on collapse 10.0 vs 20.0 -> FAIL, no fake PASS",
+     [row("false"), row("true", tps="10.0")], 1, "FAIL"),
+    ("tps on drop 0.3 (19.7 vs 20.0) -> FAIL",
+     [row("false"), row("true", tps="19.7")], 1, "FAIL"),
+    ("tps on drop exactly 0.2 (19.8 vs 20.0) -> PASS",
+     [row("false"), row("true", tps="19.8")], 0, "PASS"),
 ]
 
 
@@ -102,6 +110,13 @@ def main():
     print(f"{'ok  ' if ok else 'FAIL'} legacy CSV without provenance "
           f"columns -> PASS (exit={code})")
     failed += 0 if ok else 1
+    # No tps column at all: TPS gate skipped, still compares.
+    code, out = run([row("false"), row("true")],
+                    fields=[f for f in FIELDS if f != "tps"])
+    ok = code == 0 and "PASS" in out
+    print(f"{'ok  ' if ok else 'FAIL'} no tps column -> PASS "
+          f"(exit={code})")
+    failed += 0 if ok else 1
     # Missing file: clean ERROR, exit 2, no traceback.
     p = subprocess.run([sys.executable, "-B", str(SCRIPT),
                         "/nonexistent/bench.csv"],
@@ -110,7 +125,7 @@ def main():
     print(f"{'ok  ' if ok else 'FAIL'} missing file -> ERROR exit 2 "
           f"(exit={p.returncode})")
     failed += 0 if ok else 1
-    print(f"{len(CASES) + 2 - failed}/{len(CASES) + 2} cases passed")
+    print(f"{len(CASES) + 3 - failed}/{len(CASES) + 3} cases passed")
     return 1 if failed else 0
 
 

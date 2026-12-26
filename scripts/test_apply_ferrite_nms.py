@@ -7,7 +7,9 @@ Cases: apply, idempotent re-apply, --check writes nothing, marker
 present but neighbour branch stripped -> exit 2 (was silent rc 0),
 marker present but one patatasInitFastMap call stripped -> exit 2,
 both calls in multi (single unwired) -> exit 2, gate-negation flips,
-return/fallback/skip-return/sizes/valueIndex drift -> exit 2.
+return/fallback/skip-return/sizes/valueIndex drift -> exit 2,
+extra unconditional / if(true) early return making hook fragments
+unreachable -> exit 2; legit conditional guard still passes.
 """
 import pathlib
 import subprocess
@@ -212,13 +214,75 @@ def main():
             assert "hook incomplete" in r.stderr, r.stderr
             path.write_text(good)
 
+        # Extra early return: every hook fragment stays present as
+        # live (uncommented) code, but an unconditional return
+        # before it makes it unreachable -- lookup never runs,
+        # neighbours never populated flag-off, helper call /
+        # initialize never reached. Substring + per-method count
+        # verify passed this as idempotent rc 0. Unconditional
+        # return followed by code in the same block is also a
+        # Java compile error, so flagging it cannot false-positive
+        # on compilable generated code. if(true) return compiles
+        # (JLS conditional) and silently kills the hook; no legit
+        # generated code contains it in a hooked method.
+        for path, good, old, new in [
+                (holder, good_holder,
+                 "if (this.patatasFastMap != null) {",
+                 "return null;\n            if (this.patatasFastMap != null) {"),
+                (holder, good_holder,
+                 "if (org.dreeam.leaf.ferrite.FastMapHooks"
+                 ".constructionEnabled()",
+                 "return;\n        if (org.dreeam.leaf.ferrite"
+                 ".FastMapHooks.constructionEnabled()"),
+                (holder, good_holder,
+                 "if (org.dreeam.leaf.ferrite.FastMapHooks"
+                 ".constructionEnabled()",
+                 "if (true) return;\n        if (org.dreeam.leaf"
+                 ".ferrite.FastMapHooks.constructionEnabled()"),
+                (definition, good_def,
+                 "patatasInitFastMap(patatasStates);",
+                 "return patatasStates;\n        "
+                 "patatasInitFastMap(patatasStates);"),
+                (definition, good_def,
+                 "org.dreeam.leaf.ferrite.FastMapHooks"
+                 ".initialize(states, sizes,",
+                 "return;\n        org.dreeam.leaf.ferrite"
+                 ".FastMapHooks.initialize(states, sizes,")]:
+            broken = good.replace(old, new, 1)
+            assert broken != good, old
+            path.write_text(broken)
+            r = run(root)
+            assert r.returncode == 2, \
+                f"early return before {old!r} must fail loud: {r.stdout}"
+            assert "unreachable" in r.stderr, r.stderr
+            path.write_text(good)
+
+        # Control / residual: a legit-looking conditional guard
+        # must NOT false-positive. A semantic early return like
+        # this (or if (patatasFastMap == null) return;) cannot be
+        # told from a real vanilla guard without the generated
+        # context, so it stays undetectable by design.
+        guarded = good_holder.replace(
+            "if (org.dreeam.leaf.ferrite.FastMapHooks"
+            ".constructionEnabled()",
+            "if (neighbors == null) return;\n        "
+            "if (org.dreeam.leaf.ferrite.FastMapHooks"
+            ".constructionEnabled()", 1)
+        assert guarded != good_holder
+        holder.write_text(guarded)
+        r = run(root)
+        assert r.returncode == 0, \
+            f"conditional guard must not false-positive: {r.stderr}"
+        holder.write_text(good_holder)
+
         r = run(root)  # restored sources still idempotent
         assert r.returncode == 0 and "already applied" in r.stdout
 
     print("OK: apply/idempotent/check/partial-holder/partial-definition/"
           "partial-setter/nullcheck/clear/index-decl/both-in-multi/"
           "gate-negation/return-strip/fallback/skip-return/sizes/"
-          "valueindex/helper-returns/commented-out")
+          "valueindex/helper-returns/commented-out/early-return-"
+          "unreachable/conditional-guard-ok")
     return 0
 
 

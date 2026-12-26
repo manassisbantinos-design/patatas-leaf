@@ -26,19 +26,22 @@ blockstate neighbours first) into a Leaf fork, so PatatasMC's Leaf
 engine gets Ferrite-style RAM savings without Fabric.
 
 **Status (2026-12-26): not proven usable/stable, no proven gain.**
-Leaf head `73eba9c` (2026-12-26 12:44 EET push) had CI #35
-succeeded with artifacts (checked 2026-12-26 13:44 EET).
-Previous head `1e2294b` had CI #34 succeeded with artifacts
-(checked 2026-12-26 12:44 EET); before that `3b66d76` CI #33
-succeeded (CI #32 succeeded at `b388d8b`, workflow gate on the
-full prototype test suite).
+Leaf head `b1f940edc2bd` (2026-12-26 13:44 EET push) had CI #36
+completed/success with artifacts (`patatas-leaf-paperclip`,
+`patatas-leaf-build-log`), verified via public GitHub REST
+2026-12-26 ~15:28 EET.
+Previous head `73eba9c` had CI #35 succeeded with artifacts
+(checked 2026-12-26 13:44 EET); before that `1e2294b` CI #34
+succeeded, `3b66d76` CI #33 succeeded (CI #32 succeeded at
+`b388d8b`, workflow gate on the full prototype test suite).
 Boosts are default-off — CI green does not mean any boost is
 enabled, benchmark-proven, or phone/boot-verified as stable.
-Paired Patatas Java head `96cc1ac`
-(2026-12-26 12:44 EET push), its CI #23 still running
-as of 13:44 EET; previous head `76758f5` CI #22 succeeded
-(checked 2026-12-26 12:44 EET; before that `dc8aa22` CI #21
-succeeded, CI #20 failed at the verify gate); likewise
+Paired Patatas Java head `cbdcf5a1d336`
+(2026-12-26 13:44 EET push), its CI #24 was in_progress
+as of ~15:28 EET (public REST) — not green yet; previous head
+`96cc1ac` CI #23 completed/success with artifacts, before that
+`76758f5` CI #22 succeeded (`dc8aa22` CI #21 succeeded,
+CI #20 failed at the verify gate); likewise
 unpublished and phone-unverified. Nothing published.
 Upstream checkouts under `upstream/` (Leaf `ver/26.1.2`,
 FerriteCore `26.1`, shallow clones, 2026-12-25) are reference

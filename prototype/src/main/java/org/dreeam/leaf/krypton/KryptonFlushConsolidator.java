@@ -23,6 +23,13 @@ public final class KryptonFlushConsolidator {
     private long firstQueuedNanos = -1L;
     private long packetsHeld;
     private long flushes;
+    // Bytes written through unflushed outside PLAY (login/config
+    // passthrough): a later vanilla flush drains them for real, so
+    // it must count in flushes() — otherwise the A/B flushes/sec
+    // undercounts every passthrough flush and overstates the
+    // consolidation win. Cleared by any flush() (one ctx.flush()
+    // drains held + passthrough bytes together, counted once).
+    private boolean passthroughPending;
 
     public KryptonFlushConsolidator(boolean enabled) {
         this(enabled, KryptonConfig.DEFAULT_FLUSH_BYTES,
@@ -66,14 +73,24 @@ public final class KryptonFlushConsolidator {
         return Decision.HOLD;
     }
 
-    /** Timer fired (scheduled flush): flush iff anything is held. */
+    /** Timer fired (scheduled flush): flush iff anything waits. */
     public Decision onTimer() {
-        return queuedBytes > 0 ? flush() : Decision.HOLD;
+        return onChannelInactive();
     }
 
-    /** Channel closing / exception: never lose held bytes silently. */
+    /** Non-PLAY write passed through without flushing (handler). */
+    public void onPassthroughWrite() {
+        passthroughPending = true;
+    }
+
+    /**
+     * Channel closing / handler removal / vanilla-flush drain:
+     * flush iff held or passthrough bytes are waiting. Empty
+     * flushes return HOLD and are not counted in flushes().
+     */
     public Decision onChannelInactive() {
-        return queuedBytes > 0 ? flush() : Decision.HOLD;
+        return queuedBytes > 0 || passthroughPending
+            ? flush() : Decision.HOLD;
     }
 
     /** Delay to arm the flush timer with, or -1 if nothing held. */
@@ -95,6 +112,7 @@ public final class KryptonFlushConsolidator {
     private Decision flush() {
         queuedBytes = 0;
         firstQueuedNanos = -1L;
+        passthroughPending = false;
         flushes++;
         return Decision.FLUSH;
     }

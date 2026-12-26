@@ -137,6 +137,55 @@ public final class KryptonFlushHandlerTest {
             check(h.queuedBytes() == 0, "queue drained after reentry");
             ch.close();
         }
+        // flushes() A/B honesty: pre-PLAY passthrough writes drained
+        // by one vanilla flush count once; a second, empty vanilla
+        // flush is not counted (old code counted neither).
+        {
+            KryptonFlushHandler h = new KryptonFlushHandler(
+                new KryptonFlushConsolidator(true));
+            EmbeddedChannel ch = new EmbeddedChannel(h);
+            ch.write(bytes(10));
+            ch.write(bytes(10));
+            ch.flush();
+            ch.runPendingTasks();
+            check(ch.readOutbound() != null, "passthrough out 1");
+            check(ch.readOutbound() != null, "passthrough out 2");
+            check(h.flushes() == 1, "passthrough flush counted once");
+            ch.flush();
+            ch.runPendingTasks();
+            check(h.flushes() == 1, "empty vanilla flush not counted");
+            ch.close();
+        }
+        // PLAY flush + following empty vanilla flush: counted once,
+        // never double-counted.
+        {
+            KryptonFlushHandler h = new KryptonFlushHandler(
+                new KryptonFlushConsolidator(true));
+            h.setPlayState(true);
+            EmbeddedChannel ch = new EmbeddedChannel(h);
+            ch.writeOutbound(bytes(9000));
+            check(ch.readOutbound() != null, "large out");
+            check(h.flushes() == 1, "large flush counted");
+            ch.flush();
+            ch.runPendingTasks();
+            check(h.flushes() == 1, "no double count after PLAY flush");
+            ch.close();
+        }
+        // Handler removal with only passthrough bytes pending (no
+        // PLAY bytes held) still drains and counts them.
+        {
+            KryptonFlushHandler h = new KryptonFlushHandler(
+                new KryptonFlushConsolidator(true));
+            EmbeddedChannel ch = new EmbeddedChannel(h);
+            ch.write(bytes(10));
+            ch.runPendingTasks();
+            check(ch.readOutbound() == null, "passthrough unflushed");
+            ch.pipeline().remove(h);
+            ch.runPendingTasks();
+            check(ch.readOutbound() != null, "removal drains passthrough");
+            check(h.flushes() == 1, "removal passthrough flush counted");
+            ch.close();
+        }
         System.out.println("KryptonFlushHandlerTest OK");
     }
 }

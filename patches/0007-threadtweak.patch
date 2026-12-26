@@ -11,9 +11,12 @@ AndroidThreadPriority (main -2 .. background 10, reflective
 android.os.Process, clamp-detecting, never throws).
 
 STATUS / HOW TO APPLY (draft, read first):
-- NOT applied, NOT boot-tested. Prototype sources compile+unit-test
-  green local JDK 25 (ThreadTweakTest) and ship in CI paperclip via
-  integrate-into-leaf.sh, unwired.
+- NOT applied, NOT boot-tested, SUPERSEDED as transport draft:
+  production ThreadTweak wiring (Folia async pool + priority) is
+  scripts/apply-core-wiring.py in CI, NOT this patch; big-cores
+  still has no production consumer (no-op). Prototype sources
+  compile+unit-test green local JDK 25 (ThreadTweakTest) and ship
+  in CI paperclip via integrate-into-leaf.sh.
 - (a) leaf-server/src/main/java/org/dreeam/leaf/threadtweak/*.java
   and config module: plain Leaf sources, copy as-is.
 - (b) ExecutorFactory hunk context is REAL upstream Leaf ver/26.1.2
@@ -67,8 +70,8 @@ index 0000000000..0000000000
 +++ b/leaf-server/src/main/java/org/dreeam/leaf/threadtweak/AndroidThreadPriority.java
 @@ -0,0 +1,127 @@
 +// Patatas Leaf prototype — ThreadTweak Android thread priorities.
-+// Pure plan + best-effort applier. NOT wired into Leaf executors yet,
-+// default off (integration/ThreadTweak.androidPriorities=false).
++// Pure plan + best-effort nice applier (prototype only; production
++// uses only javaPriority() via apply-core-wiring.py, default off).
 +//
 +// Why: on a phone the main tick thread fights chunk/worldgen workers
 +// for the same 8 cores (Kirin 710: 4xA73 + 4xA53). Java
@@ -203,10 +206,10 @@ index 0000000000..0000000000
 +package org.dreeam.leaf.config.modules.opt;
 +import org.dreeam.leaf.config.ConfigModules;
 +import org.dreeam.leaf.config.EnumConfigCategory;
-+// Patatas Leaf: ThreadTweak scheduling config (default off = current sizing).
-+// NOT wired into executors yet. android-priorities: role nice values
-+// (main -2 .. background 10) via AndroidThreadPriority, benchmark-gated
-+// on Kirin 710 MSPT p95 before any default-on.
++// Patatas Leaf: ThreadTweak scheduling config (default off = stock).
++// DRAFT COPY, superseded: production wiring is scripts/apply-core-
++// wiring.py (pool+priority); big-cores has no consumer (no-op).
++// Benchmark-gated on Kirin 710 MSPT p95 before any default-on.
 +public class ThreadTweak extends ConfigModules {
 +    public String getBasePath() { return EnumConfigCategory.PERF.getBaseKeyName() + ".thread-tweak"; }
 +    public static boolean enabled = false;

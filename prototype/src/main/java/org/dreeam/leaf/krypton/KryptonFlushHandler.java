@@ -140,6 +140,22 @@ public final class KryptonFlushHandler extends ChannelDuplexHandler {
         }
     }
 
+    @Override
+    public void close(ChannelHandlerContext ctx, ChannelPromise promise) {
+        // Close in the same turn as a HOLD write (kick/disconnect/
+        // shutdown: vanilla flush swallowed, timer not yet fired)
+        // would discard held bytes with the outbound buffer — the
+        // client sees abrupt close instead of the disconnect reason.
+        // Flush first, restoring stock flush-then-close parity;
+        // partial-write remainder is then Netty's, as in vanilla.
+        cancelTimer();
+        if (consolidator.onChannelInactive()
+                == KryptonFlushConsolidator.Decision.FLUSH) {
+            ctx.flush();
+        }
+        ctx.close(promise);
+    }
+
     private void armTimer(ChannelHandlerContext ctx) {
         if (timer != null && !timer.isDone()) {
             return; // already armed from first held packet

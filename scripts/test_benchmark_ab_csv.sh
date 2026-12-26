@@ -195,5 +195,50 @@ fi
 migrate_csv_header "$TMP/fresh.csv" "$CSV_HEADER" "$OLD_CSV_HEADER"
 check "migration creates fresh file" "$CSV_HEADER" "$(cat "$TMP/fresh.csv")"
 
+# --- ferrite-ab inline gate: RSS+boot+TPS, verdict in exit code ---
+# Regression: gate checked RSS delta only and always exited 0, so TPS
+# collapse / 2x boot printed PASS and RSS FAIL / missing side exited 0.
+sed -n '/^# BEGIN bench-gate/,/^# END bench-gate/p' scripts/ferrite-ab.sh \
+    | sed '1d;$d' > "$TMP/gate.py"
+[ -s "$TMP/gate.py" ] || { echo "no bench-gate block" >&2; exit 1; }
+python3 - "$TMP" <<'PY'
+import csv, sys
+cases = {  # name: [(boot_s, idle_rss_kb, tps), ...] off then on
+    "gate-good":         [(30, 614400, 20.0), (31, 512000, 19.9)],
+    "gate-tps-collapse": [(30, 614400, 20.0), (30, 512000, 10.0)],
+    "gate-boot-slow":    [(30, 614400, 20.0), (60, 512000, 20.0)],
+    "gate-rss-fail":     [(30, 614400, 20.0), (30, 614400, 20.0)],
+    "gate-no-on":        [(30, 614400, 20.0)],
+    "gate-tps-missing":  [(30, 614400, 20.0), (30, 512000, None)],
+}
+hdr = ("timestamp,order,condition,heap,boot_s,peak_rss_kb,idle_rss_kb,"
+       "engage_log,tps,world,seed,state_wiring").split(",")
+for name, rows in cases.items():
+    with open(f"{sys.argv[1]}/{name}.csv", "w", newline="") as f:
+        w = csv.writer(f); w.writerow(hdr)
+        for i, (boot, rss, tps) in enumerate(rows):
+            cond = "off" if i == 0 else "on"
+            eng = ("Ferrite FastMap off" if cond == "off"
+                   else "Ferrite FastMap engaged")
+            line = "" if tps is None else (
+                f"[12:00:00 INFO]: TPS from last 5s; 1m; 5m; 15m: "
+                f"{tps}; {tps}; {tps}; {tps}")
+            w.writerow(["t", i + 1, cond, "700M", boot, rss + 1000, rss,
+                        eng, line, "/w", "1", eng])
+PY
+gate_check() { # case expected_rc expected_word
+    local out rc=0
+    out="$(python3 -B "$TMP/gate.py" "$TMP/$1.csv" 2>&1)" || rc=$?
+    check "$1 rc" "$2" "$rc"
+    case "$out" in *"$3"*) ok "$1 says $3" ;;
+        *) bad "$1 says $3: $out" ;; esac
+}
+gate_check gate-good         0 PASS
+gate_check gate-tps-collapse 1 FAIL
+gate_check gate-boot-slow    1 FAIL
+gate_check gate-rss-fail     1 FAIL
+gate_check gate-no-on        2 INCOMPLETE
+gate_check gate-tps-missing  2 INCOMPLETE
+
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

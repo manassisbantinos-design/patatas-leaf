@@ -186,6 +186,33 @@ public final class KryptonFlushHandlerTest {
             check(h.flushes() == 1, "removal passthrough flush counted");
             ch.close();
         }
+        // Close same turn as a HOLD write (disconnect/kick): held
+        // bytes flush before close instead of being discarded with
+        // the outbound buffer; empty close counts no flush.
+        {
+            KryptonFlushHandler h = new KryptonFlushHandler(
+                new KryptonFlushConsolidator(true));
+            h.setPlayState(true);
+            EmbeddedChannel ch = new EmbeddedChannel(h);
+            ch.write(bytes(40));
+            ch.flush(); // swallowed while held
+            ch.runPendingTasks();
+            check(ch.readOutbound() == null, "disconnect held pre-close");
+            ch.close();
+            ch.runPendingTasks();
+            check(ch.readOutbound() != null, "close flushes held bytes");
+            check(h.flushes() == 1, "close flush counted once");
+            check(h.queuedBytes() == 0, "queue drained on close");
+        }
+        {
+            KryptonFlushHandler h = new KryptonFlushHandler(
+                new KryptonFlushConsolidator(true));
+            h.setPlayState(true);
+            EmbeddedChannel ch = new EmbeddedChannel(h);
+            ch.close();
+            ch.runPendingTasks();
+            check(h.flushes() == 0, "empty close counts no flush");
+        }
         System.out.println("KryptonFlushHandlerTest OK");
     }
 }

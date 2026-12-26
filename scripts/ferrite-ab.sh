@@ -14,7 +14,9 @@
 # config, else empty; state_wiring normalized from the engage line.
 # Existing append-only CSVs with the old header get the new header
 # line in place (old rows keep legacy fields, new cols empty).
-# Gate: idle RSS median on <= off-20MB, boot median <= off+5%, TPS 20.
+# Gate: idle RSS median on <= off-20MB, boot median <= off+5%,
+# TPS median >= off-0.2; verdict in exit code (PASS 0/FAIL 1/INCOMPLETE 2,
+# invalid engage runs still exit 4).
 # Medians/gate use ONLY this invocation's rows; $OUT is append-only history
 # and must never contaminate the verdict with rows from earlier runs.
 # RAM guard: real runs abort if MemAvailable <1500MB (dry-run exempt).
@@ -320,23 +322,63 @@ for i in $(seq 1 "$RUNS"); do
   if [ $((i % 2)) = 1 ]; then order=$((order+1)); run_once $order off; order=$((order+1)); run_once $order on
   else order=$((order+1)); run_once $order on; order=$((order+1)); run_once $order off; fi
 done
-python3 - "$CURRENT_CSV" <<'PY'
-import csv,statistics,sys
-rows=[x for x in csv.DictReader(open(sys.argv[1]))
-      if not x["engage_log"].startswith("INVALID:")
-      and (("Ferrite FastMap engaged" in x["engage_log"]) if x["condition"]=="on"
-           else ("Ferrite FastMap off" in x["engage_log"]))]
+# Gate verdict lives in the exit code too (extracted by
+# test_benchmark_ab_csv.sh): PASS 0 only if RSS delta <=-20MB AND boot
+# median <= off+5% AND TPS median >= off-0.2 (header/BENCHMARK.md);
+# FAIL 1; INCOMPLETE 2 when a side has no valid row. Previously only
+# RSS was checked and the script exited 0 even on FAIL/missing side.
+GATE_RC=0
+python3 - "$CURRENT_CSV" <<'PY' || GATE_RC=$?
+# BEGIN bench-gate
+import csv,math,re,statistics,sys
+def num(v):
+    try: v=float(v)
+    except (TypeError,ValueError): return None
+    return v if math.isfinite(v) and v>0 else None
+def tps(v):
+    # Raw line: "[12:00:00 INFO]: TPS from last 5s; 1m; 5m; 15m: 20.0; .."
+    # value is after the LAST colon (first colons are the timestamp).
+    if isinstance(v,str) and ":" in v:
+        m=re.search(r"[-+0-9.eE]+",v.rsplit(":",1)[1])
+        return num(m.group(0)) if m else None
+    return num(v)
+sides={}
+for x in csv.DictReader(open(sys.argv[1])):
+    c=x.get("condition")
+    if c not in ("off","on") or x["engage_log"].startswith("INVALID:"):
+        continue
+    if ("Ferrite FastMap engaged" in x["engage_log"]) != (c=="on"):
+        continue
+    if c=="off" and "Ferrite FastMap off" not in x["engage_log"]:
+        continue
+    boot,rss,t=num(x.get("boot_s")),num(x.get("idle_rss_kb")),tps(x.get("tps"))
+    if None in (boot,rss,t):
+        continue
+    sides.setdefault(c,[]).append((boot,rss,num(x.get("peak_rss_kb")) or 0,t))
 for c in ("off","on"):
-    r=[x for x in rows if x["condition"]==c and x["boot_s"]!="FAIL"]
-    if r: print(c, "n=",len(r),
-      "boot_med=%.1fs"%statistics.median(float(x["boot_s"]) for x in r),
-      "idle_med=%.0fMB"%(statistics.median(int(x["idle_rss_kb"]) for x in r)/1024),
-      "peak_med=%.0fMB"%(statistics.median(int(x["peak_rss_kb"]) for x in r)/1024))
-off=[x for x in rows if x["condition"]=="off"]; on=[x for x in rows if x["condition"]=="on"]
-if off and on:
-    d=(statistics.median(int(x["idle_rss_kb"]) for x in on)-statistics.median(int(x["idle_rss_kb"]) for x in off))/1024
-    print("idle delta on-off = %.0fMB  gate(-20MB): %s"%(d,"PASS" if d<=-20 else "FAIL"))
+    r=sides.get(c,[])
+    if r: print(c,"n=",len(r),
+      "boot_med=%.1fs"%statistics.median(v[0] for v in r),
+      "idle_med=%.0fMB"%(statistics.median(v[1] for v in r)/1024),
+      "peak_med=%.0fMB"%(statistics.median(v[2] for v in r)/1024),
+      "tps_med=%.1f"%statistics.median(v[3] for v in r))
+if not sides.get("off") or not sides.get("on"):
+    print("INCOMPLETE: no valid off/on rows (engage/boot/rss/tps)"); sys.exit(2)
+med=lambda c,i: statistics.median(v[i] for v in sides[c])
+d=(med("on",1)-med("off",1))/1024
+rss_ok,boot_ok=d<=-20,med("on",0)<=med("off",0)*1.05
+tps_ok=med("on",3)>=med("off",3)-0.2-1e-9
+print("idle delta on-off = %.0fMB (gate <=-20MB: %s), boot %.1fs->%.1fs "
+      "(gate <=+5%%: %s), tps %.1f->%.1f (gate >=baseline-0.2: %s)"
+      %(d,"ok" if rss_ok else "FAIL",med("off",0),med("on",0),
+        "ok" if boot_ok else "FAIL",med("off",3),med("on",3),
+        "ok" if tps_ok else "FAIL"))
+ok=rss_ok and boot_ok and tps_ok
+print("PASS" if ok else "FAIL (keep flag default off)")
+sys.exit(0 if ok else 1)
+# END bench-gate
 PY
 echo "CSV: $OUT"
 if [ "$INVALID_RUNS" -gt 0 ]; then
   echo "FAIL: $INVALID_RUNS invalid run(s) without engage proof; no RAM claim" >&2; exit 4; fi
+exit "$GATE_RC"

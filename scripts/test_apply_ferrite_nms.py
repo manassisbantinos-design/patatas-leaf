@@ -10,6 +10,8 @@ both calls in multi (single unwired) -> exit 2, gate-negation flips,
 return/fallback/skip-return/sizes/valueIndex drift -> exit 2,
 extra unconditional / if(true) early return making hook fragments
 unreachable -> exit 2; legit conditional guard still passes.
+Creation-path temp/return drift (empty collection assigned to
+patatasStates, or return null after init) -> exit 2.
 """
 import pathlib
 import subprocess
@@ -257,6 +259,30 @@ def main():
             assert "unreachable" in r.stderr, r.stderr
             path.write_text(good)
 
+        # Creation-path temp/return drift: helper call count and
+        # every hook fragment survive, but the temp no longer holds
+        # the vanilla states (empty collection: init is a no-op and
+        # the caller gets no states) or the method returns null
+        # after init (engaged logs, caller NPEs). File-wide
+        # presence cannot catch this: 'return patatasStates;'
+        # still exists once in the other creation path. Only a
+        # per-method scoped check of assignment + return can.
+        for old, new in [
+                ("var patatasStates = ImmutableList.copyOf"
+                 "(states.values());",
+                 "var patatasStates = ImmutableList.of();"),
+                ("var patatasStates = builder.build();",
+                 "var patatasStates = ImmutableList.of();"),
+                ("return patatasStates;", "return null;")]:
+            broken = good_def.replace(old, new, 1)
+            assert broken != good_def, old
+            definition.write_text(broken)
+            r = run(root)
+            assert r.returncode == 2, \
+                f"creation drift {old!r} must fail loud: {r.stdout}"
+            assert "hook incomplete" in r.stderr, r.stderr
+            definition.write_text(good_def)
+
         # Control / residual: a legit-looking conditional guard
         # must NOT false-positive. A semantic early return like
         # this (or if (patatasFastMap == null) return;) cannot be
@@ -282,7 +308,7 @@ def main():
           "partial-setter/nullcheck/clear/index-decl/both-in-multi/"
           "gate-negation/return-strip/fallback/skip-return/sizes/"
           "valueindex/helper-returns/commented-out/early-return-"
-          "unreachable/conditional-guard-ok")
+          "unreachable/creation-temp-return/conditional-guard-ok")
     return 0
 
 

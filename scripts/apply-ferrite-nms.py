@@ -449,6 +449,23 @@ def edit_definition(src: str) -> str:
                     f"patatasInitFastMap(patatasStates); call inside "
                     f"{method}, found {calls}; restore generated "
                     "sources (applyAllPatches) and rerun")
+        # The temp must hold the exact vanilla collection and be
+        # what the method returns, scoped per creation path: an
+        # emptied assignment (ImmutableList.of()) makes init a
+        # no-op and returns no states, and 'return null;' after
+        # init still logs 'engaged' before the caller NPEs. Both
+        # kept every fragment and the call count, and file-wide
+        # 'return patatasStates;' survives in the other path.
+        verify_in_method(src, "createMultiPropertyStates", [
+            "var patatasStates = ImmutableList.copyOf(states.values());",
+            "patatasInitFastMap(patatasStates);",
+            "return patatasStates;",
+        ], "StateDefinition")
+        verify_in_method(src, "createSinglePropertyStates", [
+            "var patatasStates = builder.build();",
+            "patatasInitFastMap(patatasStates);",
+            "return patatasStates;",
+        ], "StateDefinition")
         verify_reachable(src, ["createMultiPropertyStates",
                                "createSinglePropertyStates",
                                "patatasInitFastMap", "patatasValueIndex"],

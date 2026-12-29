@@ -126,7 +126,7 @@ AMBIGUOUS_COERCION = re.compile(
     rf"|\b{_BOOST_FLAGS}\s*=\s*!\s*[^;]*(?:\.getBoolean\s*\("
     r"|Boolean\.parseBoolean\s*\(|\.parseOrDefault\s*\()"
     r"|\bset\w*Enabled\s*\(\s*!\s*[^;]*(?:\.getBoolean\s*\("
-    r"|Boolean\.parseBoolean\s*\()"
+    r"|Boolean\.parseBoolean\s*\(|\.parseOrDefault\s*\()"
     r"|\.setBoolean\s*\(|\.setAccessible\s*\(\s*true\s*\)")
 # YAML 1.1 truthy spellings (yes/on/1/y/t) or negated-false string
 # compare must not arm a boost either: only the typed boolean /

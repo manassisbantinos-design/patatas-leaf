@@ -96,7 +96,17 @@ FORCE_ON = re.compile(
     rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*\?\s*true\s*:"
     rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*:\s*true\s*;"
     r"|\bset\w*Enabled\s*\(\s*(?:true|Boolean\.TRUE|!\s*false"
-    r"|!\s*Boolean\.FALSE)\s*\)")
+    r"|!\s*Boolean\.FALSE)\s*\)"
+    # Setter ternary: setEnabled(cond ? true : x) / (cond ? x : true)
+    # arms regardless of config, same as the flag-assignment form.
+    r"|\bset\w*Enabled\s*\([^;]*\?\s*true\s*:"
+    r"|\bset\w*Enabled\s*\([^;]*:\s*true\s*\)"
+    # Optional fallback: enabled = opt.orElse(true) /
+    # setEnabled(opt.orElseGet(() -> true)) defaults on when absent.
+    rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*\.orElse(?:Get)?\s*\("
+    r"\s*(?:\(\s*\)\s*->\s*)?true\s*\)"
+    r"|\bset\w*Enabled\s*\([^;]*\.orElse(?:Get)?\s*\("
+    r"\s*(?:\(\s*\)\s*->\s*)?true\s*\)")
 # Literal-true strict parse is still a force-on: Boolean.valueOf("true")
 # / parseBoolean("true") never reads config. Checked on RAW text because
 # strip_noncode blanks the string literal that proves it; valueOf(someVar)

@@ -121,6 +121,12 @@ AMBIGUOUS_COERCION = re.compile(
     r"|\bset\w*Enabled\s*\([^;]*\.getBoolean\s*\([^;]*,\s*true\s*\)"
     # Reflection write to a flag field bypasses every assignment
     # pattern above; no integration/prototype code needs it.
+    # Negated config read arms the boost when config says off/absent:
+    # enabled = !config.getBoolean(path, false) / !parseBoolean(..).
+    rf"|\b{_BOOST_FLAGS}\s*=\s*!\s*[^;]*(?:\.getBoolean\s*\("
+    r"|Boolean\.parseBoolean\s*\(|\.parseOrDefault\s*\()"
+    r"|\bset\w*Enabled\s*\(\s*!\s*[^;]*(?:\.getBoolean\s*\("
+    r"|Boolean\.parseBoolean\s*\()"
     r"|\.setBoolean\s*\(|\.setAccessible\s*\(\s*true\s*\)")
 # YAML 1.1 truthy spellings (yes/on/1/y/t) or negated-false string
 # compare must not arm a boost either: only the typed boolean /

@@ -141,6 +141,13 @@ with tempfile.TemporaryDirectory() as tmp:
          "comment mention of literal parse must not trip guard"),
         ('enabled = Boolean.parseBoolean(configValue);\n', False,
          "strict parse of config value must pass"),
+        ('enabled = Boolean.valueOf("TRUE");\n', True,
+         'valueOf("TRUE") is case-insensitive force-on must fail'),
+        ('enabled ^= true;\n', True, "^= true toggles false->true must fail"),
+        ('enabled = debug ? true : configFlag;\n', True,
+         "ternary literal-true branch must fail"),
+        ('enabled = config.getBoolean("x.enabled", false);\n', False,
+         "typed getBoolean false default (no ternary) must pass"),
     ):
         victim.write_text(clean + plant)
         r = guard_rc()

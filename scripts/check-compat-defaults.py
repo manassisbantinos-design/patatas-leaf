@@ -73,9 +73,14 @@ _BOOST_FLAGS = (r"(?:enabled|DEFAULT_ENABLED|androidPriorities|"
                 r"simulationGovernor|sendThrottle|autosaveStagger|"
                 r"thermalShed)")
 FORCE_ON = re.compile(
-    rf"\b{_BOOST_FLAGS}\s*\|?=\s*(?:true|Boolean\.TRUE|!\s*false"
+    rf"\b{_BOOST_FLAGS}\s*(?:\|?=|\^=)\s*(?:true|Boolean\.TRUE|!\s*false"
     rf"|!\s*Boolean\.FALSE)\b"
     rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*\|\|\s*true\b"
+    # Ternary with a literal-true branch arms the boost regardless
+    # of config: enabled = cond ? true : other / cond ? other : true
+    # (the config-reading form is getBoolean(path, false), no ? true).
+    rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*\?\s*true\s*:"
+    rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*:\s*true\s*;"
     r"|\bset\w*Enabled\s*\(\s*(?:true|Boolean\.TRUE|!\s*false"
     r"|!\s*Boolean\.FALSE)\s*\)")
 # Literal-true strict parse is still a force-on: Boolean.valueOf("true")
@@ -84,9 +89,9 @@ FORCE_ON = re.compile(
 # / parseBoolean(configString) stay allowed (strict token parse).
 FORCE_ON_LITERAL_PARSE = re.compile(
     rf"\b{_BOOST_FLAGS}\s*\|?=\s*Boolean\.(?:valueOf|parseBoolean)"
-    r"\s*\(\s*\"true\"\s*\)"
+    r"\s*\(\s*\"(?i:true)\"\s*\)"
     r"|\bset\w*Enabled\s*\(\s*Boolean\.(?:valueOf|parseBoolean)"
-    r"\s*\(\s*\"true\"\s*\)\s*\)")
+    r"\s*\(\s*\"(?i:true)\"\s*\)\s*\)")
 
 # Ambiguous string-boolean coercion: deriving a boost flag from a
 # string's presence/non-emptiness (or Boolean.getBoolean, which reads

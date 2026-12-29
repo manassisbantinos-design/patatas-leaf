@@ -2,7 +2,10 @@
 """Static plugin-compat guard (no boot, no network).
 
 Fails if: any integration boost defaults on, any prototype config
-defaults on, any Bukkit/Paper API reference appears in
+defaults on, any boost flag is derived from string presence/truthiness
+(quoted "false"/"0"/"off" must never enable a boost; only typed
+config.getBoolean(path, false-default) or a strict parse is allowed),
+any Bukkit/Paper API reference appears in
 prototype/integration/patches/scripts, or a patch touches a path
 outside net.minecraft / org.dreeam.leaf. Default-off + zero API
 surface is what keeps Essentials/AuthMe/Geyser-class plugins safe.
@@ -65,6 +68,23 @@ FORCE_ON = re.compile(
     r"\b(?:enabled|DEFAULT_ENABLED)\s*=\s*true\b"
     r"|\bset\w*Enabled\s*\(\s*true\s*\)")
 
+# Ambiguous string-boolean coercion: deriving a boost flag from a
+# string's presence/non-emptiness (or Boolean.getBoolean, which reads
+# a system property, not the config) would turn a quoted
+# "false"/"0"/"off" in YAML into an enabled boost. Fail closed:
+# boost flags may only come from typed config.getBoolean(path,
+# false-default) or a strict token parse (FerriteConfig.parseOrDefault,
+# Boolean.parseBoolean: only "true" is true). Checked on stripped
+# code, so comments/string mentions do not trip it.
+_BOOST_FLAGS = (r"(?:enabled|androidPriorities|simulationGovernor|"
+                r"sendThrottle|autosaveStagger|thermalShed)")
+AMBIGUOUS_COERCION = re.compile(
+    r"\bBoolean\.getBoolean\s*\("
+    rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*(?:\.isEmpty\s*\(\)|!=\s*null"
+    r"|==\s*null|\.getString\s*\()"
+    r"|\bset\w*Enabled\s*\([^;]*(?:\.isEmpty\s*\(\)|!=\s*null"
+    r"|\.getString\s*\()")
+
 integration = sorted((ROOT / "integration").glob("*.java"))
 if len(integration) != 10:
     fail.append(f"integration modules: {len(integration)} != 10")
@@ -72,8 +92,12 @@ for f in integration:
     text = f.read_text()
     if "public static boolean enabled = false;" not in text:
         fail.append(f"{f.name}: missing 'enabled = false' default")
-    if FORCE_ON.search(strip_noncode(text)):
+    code = strip_noncode(text)
+    if FORCE_ON.search(code):
         fail.append(f"{f.name}: force-on assignment in code")
+    if AMBIGUOUS_COERCION.search(code):
+        fail.append(f"{f.name}: ambiguous string-boolean coercion "
+                    "for boost flag (use typed getBoolean/strict parse)")
 
 proto_main = ROOT / "prototype/src/main"
 defaults = [p for p in proto_main.rglob("*.java")
@@ -83,8 +107,12 @@ defaults = [p for p in proto_main.rglob("*.java")
 if len(defaults) < 8:
     fail.append(f"prototype DEFAULT_ENABLED=false files: {len(defaults)} < 8")
 for p in proto_main.rglob("*.java"):
-    if FORCE_ON.search(strip_noncode(p.read_text())):
+    code = strip_noncode(p.read_text())
+    if FORCE_ON.search(code):
         fail.append(f"{p.relative_to(ROOT)}: force-on assignment in code")
+    if AMBIGUOUS_COERCION.search(code):
+        fail.append(f"{p.relative_to(ROOT)}: ambiguous string-boolean "
+                    "coercion for boost flag")
 
 # Regression guard (2026-12-29): every prototype package and every
 # integration module must be listed in integrate-into-leaf.sh, or it

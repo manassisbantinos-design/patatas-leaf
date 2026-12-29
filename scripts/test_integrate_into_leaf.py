@@ -103,6 +103,18 @@ with tempfile.TemporaryDirectory() as tmp:
          "'/*' in string hides force-on"),
         ('// enabled = true\nString s = "enabled = true";\n', False,
          "comment/string mention must not trip guard"),
+        # Ambiguous string-boolean coercion: quoted "false"/"0"/"off"
+        # must never enable a boost via presence/truthiness.
+        ('enabled = config.getString("x.enabled", "false") != null;\n',
+         True, "getString presence must not enable boost"),
+        ('String s = "false"; enabled = !s.isEmpty();\n', True,
+         "non-empty string must not enable boost"),
+        ('enabled = Boolean.getBoolean("x.enabled");\n', True,
+         "Boolean.getBoolean reads system property, not config"),
+        ('// enabled = !s.isEmpty()\n', False,
+         "comment mention of coercion must not trip guard"),
+        ('enabled = config.getBoolean("x.enabled", enabled);\n', False,
+         "typed getBoolean with false default must pass"),
     ):
         victim.write_text(clean + plant)
         r = guard_rc()

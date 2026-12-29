@@ -127,6 +127,15 @@ AMBIGUOUS_COERCION = re.compile(
     r"|Boolean\.parseBoolean\s*\(|\.parseOrDefault\s*\()"
     r"|\bset\w*Enabled\s*\(\s*!\s*[^;]*(?:\.getBoolean\s*\("
     r"|Boolean\.parseBoolean\s*\(|\.parseOrDefault\s*\()"
+    # Inverted comparison is the same negation in other spelling:
+    # enabled = config.getBoolean(path, false) == false / != true,
+    # setEnabled(parseOrDefault(..) == false) arms when config off.
+    rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*(?:\.getBoolean\s*\("
+    r"|Boolean\.parseBoolean\s*\(|\.parseOrDefault\s*\()"
+    r"[^;]*(?:==\s*false|!=\s*true)\b"
+    r"|\bset\w*Enabled\s*\([^;]*(?:\.getBoolean\s*\("
+    r"|Boolean\.parseBoolean\s*\(|\.parseOrDefault\s*\()"
+    r"[^;]*(?:==\s*false|!=\s*true)\b"
     r"|\.setBoolean\s*\(|\.setAccessible\s*\(\s*true\s*\)")
 # YAML 1.1 truthy spellings (yes/on/1/y/t) or negated-false string
 # compare must not arm a boost either: only the typed boolean /

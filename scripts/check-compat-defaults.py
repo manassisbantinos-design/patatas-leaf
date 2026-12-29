@@ -113,7 +113,15 @@ AMBIGUOUS_COERCION = re.compile(
     rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*(?:\.isEmpty\s*\(\)|!=\s*null"
     r"|==\s*null|\.getString\s*\()"
     r"|\bset\w*Enabled\s*\([^;]*(?:\.isEmpty\s*\(\)|!=\s*null"
-    r"|\.getString\s*\()")
+    r"|\.getString\s*\()"
+    # getBoolean(path, true): typed read, but the fallback arms the
+    # boost when the key is absent -- same default-on in disguise.
+    # The allowed form passes the current (false) flag as default.
+    rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*\.getBoolean\s*\([^;]*,\s*true\s*\)"
+    r"|\bset\w*Enabled\s*\([^;]*\.getBoolean\s*\([^;]*,\s*true\s*\)"
+    # Reflection write to a flag field bypasses every assignment
+    # pattern above; no integration/prototype code needs it.
+    r"|\.setBoolean\s*\(|\.setAccessible\s*\(\s*true\s*\)")
 # YAML 1.1 truthy spellings (yes/on/1/y/t) or negated-false string
 # compare must not arm a boost either: only the typed boolean /
 # strict "true" token counts, everything else stays default-off.

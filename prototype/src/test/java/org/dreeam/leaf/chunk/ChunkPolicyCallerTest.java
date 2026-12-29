@@ -51,6 +51,15 @@ public final class ChunkPolicyCallerTest {
         eq(5, c.onSample(false, false, 4, 5, 6, 20.0, 410, 20));
         eq(0, c.thermalLevel());
 
+        // Thermal-only restore is stepwise even when the cap
+        // gap is wide: cool from floor, configured 6 -> 4 not
+        // 6; L2 cooling to L1, configured 8 -> 4 not 7.
+        c = new ChunkPolicyCaller();
+        eq(4, c.onSample(false, true, 3, 6, 6, 20.0, 390, 20));
+        c = new ChunkPolicyCaller();
+        eq(3, c.onSample(false, true, 8, 8, 10, 20.0, 460, 20));
+        eq(4, c.onSample(false, true, 3, 8, 10, 20.0, 410, 20));
+
         // Combined: thermal cap wins over a healthy governor;
         // user lowering configured applies immediately.
         c = new ChunkPolicyCaller();

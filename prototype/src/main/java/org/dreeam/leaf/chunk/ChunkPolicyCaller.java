@@ -134,6 +134,12 @@ public final class ChunkPolicyCaller {
             thermalLevel, configuredSimulation, viewDistance);
         int result = Math.max(ViewDistancePolicy.MIN,
             Math.min(ceiling, Math.min(governor, thermalCap)));
+        // Restore is stepwise in the active path: thermal-only
+        // cooling (governor off returns the ceiling) must not
+        // jump e.g. 3 -> 7 in one sample when a shed band lifts.
+        // Shedding down stays immediate; both-off stock restore
+        // above is exempt (toggling off = stock at once).
+        if (result > current) result = current + 1;
         if (result != current) {
             consecutiveOver = 0;
             consecutiveUnder = 0;

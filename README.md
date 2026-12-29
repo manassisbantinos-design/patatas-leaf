@@ -170,3 +170,9 @@ faked; each patch config-flagged and benchmark-gated.
   in Python + Java test auto-discovered by CI; anchor (MSPT
   sampler, battery temp source, apply simulation distance)
   and Honor A/B still pending, flags remain a no-op.
+- 2026-12-29: `ChunkPolicyCaller` restore now stepwise (+1 per
+  sample) in the active path — thermal-only cooling no longer
+  jumps simulation distance (e.g. 3 -> 7) when a shed band
+  lifts; shed-down and both-off stock restore stay immediate.
+  Mirror + Java test cases added; still default-off, no engine
+  anchor, Honor A/B pending.

@@ -31,6 +31,7 @@ for marker in ("Math.min(governor, thermalCap)",
                "consecutiveOver = 0;\n            consecutiveUnder = 0;\n"
                "            ticksSinceLastChange = 0;",
                "ThermalShedPolicy.decide(true, thermalLevel",
+               "if (result > current) result = current + 1;",
                "SimulationDistanceGovernor.decide("):
     assert marker in CALLER, f"caller marker missing: {marker!r}"
 assert not re.search(r"\b(?:enabled|DEFAULT_ENABLED)\s*=\s*true\b",
@@ -137,6 +138,8 @@ class Caller:
             governor(gov_on, current, configured, view, mspt,
                      self.over, self.under, self.ticks),
             thermal_cap(self.level, configured, view))))
+        if result > current:
+            result = current + 1
         if result != current:
             self.over = self.under = self.ticks = 0
         return result
@@ -189,6 +192,15 @@ check(c.sample(False, True, 3, 5, 6, 20.0, -2**31, 20) == 3,
       "bad sensor holds shed")
 check(c.sample(False, False, 3, 5, 6, 20.0, 450, 20) == 5,
       "off restores stock")
+# Thermal-only restore stepwise despite wide cap gap.
+c = Caller()
+check(c.sample(False, True, 3, 6, 6, 20.0, 390, 20) == 4,
+      "cool restore +1 not jump to ceiling")
+c = Caller()
+check(c.sample(False, True, 8, 8, 10, 20.0, 460, 20) == 3,
+      "L2 shed immediate")
+check(c.sample(False, True, 3, 8, 10, 20.0, 410, 20) == 4,
+      "L2->L1 restore +1 not cap 7")
 
 # Random soak: bounds + floor under sustained overload/hot.
 rng = random.Random(20261229)
@@ -198,7 +210,9 @@ for _ in range(4000):
     sim = clamp_sim(configured, view)
     ceiling = sim
     for _ in range(rng.randint(1, 80)):
-        sim = c.sample(rng.random() < 0.8, rng.random() < 0.8,
+        gov_on, therm_on = rng.random() < 0.8, rng.random() < 0.8
+        prev = sim
+        sim = c.sample(gov_on, therm_on,
                        sim, configured, view,
                        rng.choice([10.0, 34.0, 40.0, 46.0, 90.0,
                                    float("nan")]),
@@ -206,6 +220,9 @@ for _ in range(4000):
                        rng.choice([0, 20, 20, 1200, 10**9]))
         check(MIN_SIM <= sim <= max(MIN_SIM, ceiling),
               f"bounds sim={sim} ceiling={ceiling}")
+        if gov_on or therm_on:
+            check(sim <= max(MIN_SIM, min(ceiling, prev)) + 1,
+                  f"active restore stepwise {prev}->{sim}")
         check(0 <= c.level <= MAX_LEVEL, "level bounds")
         check(0 <= c.ticks <= COOLDOWN, "cooldown bounds")
 c, sim = Caller(), 8

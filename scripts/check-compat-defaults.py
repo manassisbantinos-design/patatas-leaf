@@ -76,6 +76,14 @@ FORCE_ON = re.compile(
     rf"\b{_BOOST_FLAGS}\s*(?:\|?=|\^=)\s*(?:true|Boolean\.TRUE|!\s*false"
     rf"|!\s*Boolean\.FALSE)\b"
     rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*\|\|\s*true\b"
+    # Same force-on with the literal first: enabled = true || cond
+    # / setEnabled(true || cond) never reads config either.
+    rf"|\b{_BOOST_FLAGS}\s*\|?=\s*(?:true|Boolean\.TRUE)\s*\|\|"
+    r"|\bset\w*Enabled\s*\(\s*(?:true|Boolean\.TRUE)\s*\|\|"
+    # Boolean.valueOf(true) is the literal in wrapper spelling
+    # (the string form valueOf("true") is FORCE_ON_LITERAL_PARSE).
+    rf"|\b{_BOOST_FLAGS}\s*\|?=\s*Boolean\.valueOf\s*\(\s*true\s*\)"
+    r"|\bset\w*Enabled\s*\(\s*Boolean\.valueOf\s*\(\s*true\s*\)\s*\)"
     # Ternary with a literal-true branch arms the boost regardless
     # of config: enabled = cond ? true : other / cond ? other : true
     # (the config-reading form is getBoolean(path, false), no ? true).

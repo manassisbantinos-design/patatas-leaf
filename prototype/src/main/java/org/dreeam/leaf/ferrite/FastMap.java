@@ -129,10 +129,11 @@ public final class FastMap<S> {
                         + " coords " + Arrays.toString(coordsOf(missing, sizes, strides))
                         + " sizes " + Arrays.toString(sizes));
             }
-            // Builder owns these arrays and is not reused after build by
-            // contract; clone sizes/strides anyway so a retained builder
-            // reference cannot mutate the map.
-            return new FastMap<>(states, sizes.clone(), strides.clone());
+            // Clone every array: a retained builder reference must not
+            // be able to mutate the built map (shared across chunk
+            // threads for reads; Builder itself is NOT thread-safe
+            // and is boot/single-thread only).
+            return new FastMap<>(states.clone(), sizes.clone(), strides.clone());
         }
     }
 

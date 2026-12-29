@@ -270,6 +270,22 @@ public final class FastMapTest {
         int[] leaked = map.sizes();
         leaked[0] = 99;
         eqInt(2, map.sizeOf(0));
+        // Builder path: mutating the builder's internal array after
+        // build() (reflection, retained reference) must not reach
+        // the built map shared across chunk threads.
+        FastMap.Builder<String> builder = FastMap.builder(new int[]{2});
+        builder.put(0, "a");
+        builder.put(1, "b");
+        FastMap<String> built = builder.build();
+        try {
+            java.lang.reflect.Field f =
+                FastMap.Builder.class.getDeclaredField("states");
+            f.setAccessible(true);
+            ((Object[]) f.get(builder))[0] = "mutated";
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+        eq("a", built.get(0));
     }
 
     private static void testConfigParse() {

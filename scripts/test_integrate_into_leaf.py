@@ -122,6 +122,11 @@ with tempfile.TemporaryDirectory() as tmp:
         ('sendThrottle = Boolean.TRUE;\n', True,
          "Boolean.TRUE force-on must fail"),
         ('enabled |= true;\n', True, "|= true force-on must fail"),
+        ('enabled = !false;\n', True, "!false force-on must fail"),
+        ('enabled = configFlag || true;\n', True,
+         "|| true force-on must fail"),
+        ('setBoostEnabled(!false);\n', True,
+         "setEnabled(!false) must fail"),
         ('simulationGovernor = config.getBoolean("x", simulationGovernor);\n',
          False, "typed getBoolean for sub-flag must pass"),
     ):

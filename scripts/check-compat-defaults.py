@@ -72,8 +72,9 @@ _BOOST_FLAGS = (r"(?:enabled|DEFAULT_ENABLED|androidPriorities|"
                 r"simulationGovernor|sendThrottle|autosaveStagger|"
                 r"thermalShed)")
 FORCE_ON = re.compile(
-    rf"\b{_BOOST_FLAGS}\s*\|?=\s*(?:true|Boolean\.TRUE)\b"
-    r"|\bset\w*Enabled\s*\(\s*true\s*\)")
+    rf"\b{_BOOST_FLAGS}\s*\|?=\s*(?:true|Boolean\.TRUE|!\s*false)\b"
+    rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*\|\|\s*true\b"
+    r"|\bset\w*Enabled\s*\(\s*(?:true|!\s*false)\s*\)")
 
 # Ambiguous string-boolean coercion: deriving a boost flag from a
 # string's presence/non-emptiness (or Boolean.getBoolean, which reads

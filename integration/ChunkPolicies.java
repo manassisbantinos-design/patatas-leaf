@@ -69,6 +69,9 @@ public class ChunkPolicies extends ConfigModules {
             getBasePath() + ".send-throttle.enabled", sendThrottle);
         sendThrottleCap = config.getInt(
             getBasePath() + ".send-throttle.cap", sendThrottleCap);
+        // Numeric guard: negative/huge cap -> 0 = policy default.
+        if (sendThrottleCap < 0 || sendThrottleCap > 10000)
+            sendThrottleCap = 0;
         autosaveStagger = config.getBoolean(
             getBasePath() + ".autosave-stagger.enabled", autosaveStagger);
         thermalShed = config.getBoolean(

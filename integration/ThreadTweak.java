@@ -63,7 +63,11 @@ public class ThreadTweak extends ConfigModules {
                 启用前请先做基准测试。""");
         enabled = config.getBoolean(getBasePath() + ".enabled", enabled);
         workers = config.getInt(getBasePath() + ".workers", workers);
+        // Numeric guard: negative/huge YAML values fall back to
+        // 0 = policy default, never size a pool from them.
+        if (workers < 0 || workers > 64) workers = 0;
         androidPriorities = config.getBoolean(getBasePath() + ".android-priorities", androidPriorities);
         bigCores = config.getInt(getBasePath() + ".big-cores", bigCores);
+        if (bigCores < 0 || bigCores > 64) bigCores = 0;
     }
 }

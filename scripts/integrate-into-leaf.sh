@@ -6,10 +6,12 @@
 # Copies every boost module (all default off, config-gated):
 #   prototype packages -> leaf-server .../org/dreeam/leaf/<pkg>/
 #     ferrite (FastMap/FastMapHooks/FerriteConfig), threadtweak, noisium,
-#     scalablelux, krypton, modernfix, c2me, lithium, alltheleaks
+#     scalablelux, krypton, modernfix, c2me, lithium, alltheleaks,
+#     chunk (governor/throttle/autosave/thermal policies +
+#     ChunkPolicyCaller seam, no engine anchor yet)
 #   integration/*.java -> .../leaf/config/modules/opt/
 #     FerriteFastMap, ThreadTweak, Noisium, ScalableLux, KryptonNetwork,
-#     ModernFixSubset, C2me, LithiumAudit, AllTheLeaksGuard
+#     ModernFixSubset, C2me, LithiumAudit, AllTheLeaksGuard, ChunkPolicies
 #
 # Does NOT apply the NMS StateHolder hook (patches/0001, context-regen
 # required after applyPatches on JDK 25), and does not wire any boost
@@ -21,8 +23,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$LEAF/leaf-server/src/main/java/org/dreeam/leaf"
 [ -d "$SRC/config/modules/opt" ] || { echo "not a Leaf checkout: $LEAF" >&2; exit 1; }
 
-PACKAGES=(ferrite threadtweak noisium scalablelux krypton modernfix c2me lithium alltheleaks)
-MODULES=(FerriteFastMap ThreadTweak Noisium ScalableLux KryptonNetwork ModernFixSubset C2me LithiumAudit AllTheLeaksGuard)
+PACKAGES=(ferrite threadtweak noisium scalablelux krypton modernfix c2me lithium alltheleaks chunk)
+MODULES=(FerriteFastMap ThreadTweak Noisium ScalableLux KryptonNetwork ModernFixSubset C2me LithiumAudit AllTheLeaksGuard ChunkPolicies)
 
 for pkg in "${PACKAGES[@]}"; do
   from="$ROOT/prototype/src/main/java/org/dreeam/leaf/$pkg"

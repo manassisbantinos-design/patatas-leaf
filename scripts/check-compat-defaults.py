@@ -38,8 +38,8 @@ FORCE_ON = re.compile(
     r"|\bset\w*Enabled\s*\(\s*true\s*\)")
 
 integration = sorted((ROOT / "integration").glob("*.java"))
-if len(integration) != 9:
-    fail.append(f"integration modules: {len(integration)} != 9")
+if len(integration) != 10:
+    fail.append(f"integration modules: {len(integration)} != 10")
 for f in integration:
     text = f.read_text()
     if "public static boolean enabled = false;" not in text:
@@ -57,6 +57,20 @@ if len(defaults) < 8:
 for p in proto_main.rglob("*.java"):
     if FORCE_ON.search(strip_noncode(p.read_text())):
         fail.append(f"{p.relative_to(ROOT)}: force-on assignment in code")
+
+# Regression guard (2026-12-29): every prototype package and every
+# integration module must be listed in integrate-into-leaf.sh, or it
+# silently never reaches the jar (the chunk package was missing).
+integrate = (ROOT / "scripts/integrate-into-leaf.sh").read_text()
+for name, listed in (("PACKAGES", [d.name for d in proto_main.rglob("*")
+                                   if d.is_dir() and d.parent.name == "leaf"]),
+                     ("MODULES", [f.stem for f in integration])):
+    m = re.search(rf"^{name}=\(([^)]*)\)", integrate, flags=re.M)
+    have = set(m.group(1).split()) if m else set()
+    for item in sorted(set(listed) - have):
+        fail.append(f"integrate-into-leaf.sh {name} missing: {item}")
+    for item in sorted(have - set(listed)):
+        fail.append(f"integrate-into-leaf.sh {name} stale entry: {item}")
 
 api = re.compile(r"org\.bukkit|io\.papermc|leaf-api|paper-api")
 for area in ("prototype", "integration", "patches", "scripts"):
@@ -81,6 +95,6 @@ if fail:
     for item in fail:
         print(" -", item)
     sys.exit(1)
-print(f"COMPAT GUARD PASS: {len(integration)}/9 integration default-off, "
+print(f"COMPAT GUARD PASS: {len(integration)}/10 integration default-off, "
       f"{len(defaults)} prototype DEFAULT_ENABLED=false, "
       "0 Bukkit/Paper API refs, patch targets NMS/Leaf only")

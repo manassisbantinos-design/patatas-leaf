@@ -152,3 +152,21 @@ faked; each patch config-flagged and benchmark-gated.
   the throttling phone; only bites when simulation >= 4.
   Mirror-tested in Python; Java compile + phone A/B (temp +
   MSPT p95 over loaded soak) still pending.
+- 2026-12-29: chunk policies now actually reach the jar:
+  `chunk` package was missing from `integrate-into-leaf.sh`
+  (policies compiled nowhere, no config). Added package +
+  `integration/ChunkPolicies.java` (`performance.chunk.*`,
+  master AND per-policy switch, both default off), compat
+  guard now 10/10 and fails if any package/module drops out
+  of the integrate script, integrate test (82 checks) +
+  both wired into CI. Still NO engine caller: flags are a
+  no-op until MSPT/chunk-send/autosave/thermal callers land
+  with verified anchors; Honor A/B still gates any default.
+- 2026-12-29: `ChunkPolicyCaller` seam (default off, still no
+  engine anchor) — owns governor over/under counters, cooldown
+  and thermal level between 1 Hz samples, combines governor +
+  thermal caps by min, both-off/invalid-sample fail-closed to
+  stock, delegations for send-throttle/autosave. Mirror-tested
+  in Python + Java test auto-discovered by CI; anchor (MSPT
+  sampler, battery temp source, apply simulation distance)
+  and Honor A/B still pending, flags remain a no-op.

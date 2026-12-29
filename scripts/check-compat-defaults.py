@@ -107,6 +107,19 @@ AMBIGUOUS_COERCION = re.compile(
     r"|==\s*null|\.getString\s*\()"
     r"|\bset\w*Enabled\s*\([^;]*(?:\.isEmpty\s*\(\)|!=\s*null"
     r"|\.getString\s*\()")
+# YAML 1.1 truthy spellings (yes/on/1/y/t) or negated-false string
+# compare must not arm a boost either: only the typed boolean /
+# strict "true" token counts, everything else stays default-off.
+# Raw-with-strings text (comments blanked, literals kept).
+AMBIGUOUS_TRUTHY = re.compile(
+    rf"\b{_BOOST_FLAGS}\s*\|?=\s*[^;]*(?:"
+    r"\.equals(?:IgnoreCase)?\s*\(\s*\"(?i:yes|on|1|y|t)\""
+    r"|\"(?i:yes|on|1|y|t)\"\s*\.\s*equals(?:IgnoreCase)?\s*\("
+    r"|!\s*[^;]*\.equals(?:IgnoreCase)?\s*\(\s*\"(?i:false|no|off|0)\""
+    r"|!\s*\"(?i:false|no|off|0)\"\s*\.\s*equals(?:IgnoreCase)?\s*\()"
+    r"|\bset\w*Enabled\s*\([^;]*(?:"
+    r"\.equals(?:IgnoreCase)?\s*\(\s*\"(?i:yes|on|1|y|t)\""
+    r"|\"(?i:yes|on|1|y|t)\"\s*\.\s*equals(?:IgnoreCase)?\s*\()")
 
 integration = sorted((ROOT / "integration").glob("*.java"))
 if len(integration) != 10:
@@ -118,7 +131,8 @@ for f in integration:
     code = strip_noncode(text)
     if FORCE_ON.search(code) or FORCE_ON_LITERAL_PARSE.search(strip_noncode(text, keep_strings=True)):
         fail.append(f"{f.name}: force-on assignment in code")
-    if AMBIGUOUS_COERCION.search(code):
+    if AMBIGUOUS_COERCION.search(code) or AMBIGUOUS_TRUTHY.search(
+            strip_noncode(text, keep_strings=True)):
         fail.append(f"{f.name}: ambiguous string-boolean coercion "
                     "for boost flag (use typed getBoolean/strict parse)")
 
@@ -134,7 +148,8 @@ for p in proto_main.rglob("*.java"):
     code = strip_noncode(raw)
     if FORCE_ON.search(code) or FORCE_ON_LITERAL_PARSE.search(strip_noncode(raw, keep_strings=True)):
         fail.append(f"{p.relative_to(ROOT)}: force-on assignment in code")
-    if AMBIGUOUS_COERCION.search(code):
+    if AMBIGUOUS_COERCION.search(code) or AMBIGUOUS_TRUTHY.search(
+            strip_noncode(raw, keep_strings=True)):
         fail.append(f"{p.relative_to(ROOT)}: ambiguous string-boolean "
                     "coercion for boost flag")
 

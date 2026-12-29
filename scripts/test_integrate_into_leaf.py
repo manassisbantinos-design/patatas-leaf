@@ -148,6 +148,14 @@ with tempfile.TemporaryDirectory() as tmp:
          "ternary literal-true branch must fail"),
         ('enabled = config.getBoolean("x.enabled", false);\n', False,
          "typed getBoolean false default (no ternary) must pass"),
+        ('enabled = v.equalsIgnoreCase("yes");\n', True,
+         "YAML yes spelling must not enable boost"),
+        ('enabled = "on".equals(v);\n', True,
+         "YAML on spelling must not enable boost"),
+        ('enabled = !v.equalsIgnoreCase("false");\n', True,
+         "negated-false string compare must not enable boost"),
+        ('enabled = "true".equalsIgnoreCase(v);\n', False,
+         "strict true token compare must pass"),
     ):
         victim.write_text(clean + plant)
         r = guard_rc()

@@ -115,6 +115,15 @@ with tempfile.TemporaryDirectory() as tmp:
          "comment mention of coercion must not trip guard"),
         ('enabled = config.getBoolean("x.enabled", enabled);\n', False,
          "typed getBoolean with false default must pass"),
+        # Force-on spellings beyond `enabled = true`: sub-policy
+        # flags, |= and Boolean.TRUE arm a boost just the same.
+        ('simulationGovernor = true;\n', True,
+         "sub-flag force-on must fail"),
+        ('sendThrottle = Boolean.TRUE;\n', True,
+         "Boolean.TRUE force-on must fail"),
+        ('enabled |= true;\n', True, "|= true force-on must fail"),
+        ('simulationGovernor = config.getBoolean("x", simulationGovernor);\n',
+         False, "typed getBoolean for sub-flag must pass"),
     ):
         victim.write_text(clean + plant)
         r = guard_rc()

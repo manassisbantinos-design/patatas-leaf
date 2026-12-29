@@ -63,9 +63,16 @@ def strip_noncode(text):
 
 # Any unconditional force-on in real code, not just the declaration:
 # a later `enabled = true;` after config load, or set*Enabled(true),
-# would silently break the default-off (= stock Leaf) promise.
+# would silently break the default-off (= stock Leaf) promise. The
+# per-policy sub-flags count too: `simulationGovernor = true;` with
+# the master switch on in config would arm a policy the user never
+# enabled, and `enabled |= true` / `enabled = Boolean.TRUE` are the
+# same force-on in other spelling.
+_BOOST_FLAGS = (r"(?:enabled|DEFAULT_ENABLED|androidPriorities|"
+                r"simulationGovernor|sendThrottle|autosaveStagger|"
+                r"thermalShed)")
 FORCE_ON = re.compile(
-    r"\b(?:enabled|DEFAULT_ENABLED)\s*=\s*true\b"
+    rf"\b{_BOOST_FLAGS}\s*\|?=\s*(?:true|Boolean\.TRUE)\b"
     r"|\bset\w*Enabled\s*\(\s*true\s*\)")
 
 # Ambiguous string-boolean coercion: deriving a boost flag from a
@@ -76,8 +83,6 @@ FORCE_ON = re.compile(
 # false-default) or a strict token parse (FerriteConfig.parseOrDefault,
 # Boolean.parseBoolean: only "true" is true). Checked on stripped
 # code, so comments/string mentions do not trip it.
-_BOOST_FLAGS = (r"(?:enabled|androidPriorities|simulationGovernor|"
-                r"sendThrottle|autosaveStagger|thermalShed)")
 AMBIGUOUS_COERCION = re.compile(
     r"\bBoolean\.getBoolean\s*\("
     rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*(?:\.isEmpty\s*\(\)|!=\s*null"

@@ -106,7 +106,19 @@ FORCE_ON = re.compile(
     rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*\.orElse(?:Get)?\s*\("
     r"\s*(?:\(\s*\)\s*->\s*)?true\s*\)"
     r"|\bset\w*Enabled\s*\([^;]*\.orElse(?:Get)?\s*\("
-    r"\s*(?:\(\s*\)\s*->\s*)?true\s*\)")
+    r"\s*(?:\(\s*\)\s*->\s*)?true\s*\)"
+    # Switch expression with a literal-true arm: enabled =
+    # switch (x) { case A -> true; default -> cfg; } arms on a
+    # branch config never chose. Setter spelling too.
+    rf"|\b{_BOOST_FLAGS}\s*=\s*switch\s*\([^)]*\)\s*\{{[^}}]*->\s*true\b"
+    r"|\bset\w*Enabled\s*\(\s*switch\s*\([^)]*\)\s*\{[^}]*->\s*true\b"
+    # Collection literal containing true: enabled =
+    # List.of(true).contains(x) / Arrays.asList(true, x).contains(y)
+    # is a force-on dressed as a lookup.
+    rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*(?:List\.of|Arrays\.asList|Set\.of)"
+    r"\s*\([^)]*\btrue\b[^)]*\)\s*\.contains\s*\("
+    r"|\bset\w*Enabled\s*\(\s*[^;]*(?:List\.of|Arrays\.asList|Set\.of)"
+    r"\s*\([^)]*\btrue\b[^)]*\)\s*\.contains\s*\(")
 # Literal-true strict parse is still a force-on: Boolean.valueOf("true")
 # / parseBoolean("true") never reads config. Checked on RAW text because
 # strip_noncode blanks the string literal that proves it; valueOf(someVar)

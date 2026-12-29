@@ -75,7 +75,13 @@ _BOOST_FLAGS = (r"(?:enabled|DEFAULT_ENABLED|androidPriorities|"
 FORCE_ON = re.compile(
     rf"\b{_BOOST_FLAGS}\s*(?:\|?=|\^=)\s*(?:true|Boolean\.TRUE|!\s*false"
     rf"|!\s*Boolean\.FALSE)\b"
-    rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*\|\|\s*true\b"
+    rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*\|\|\s*(?:true|Boolean\.TRUE)\b"
+    # Setter spelling of the same: setEnabled(cond || true).
+    r"|\bset\w*Enabled\s*\([^;]*\|\|\s*(?:true|Boolean\.TRUE)\s*\)"
+    # Toggle arms a default-off flag: enabled = !enabled /
+    # setEnabled(!enabled) never reads config.
+    rf"|\b{_BOOST_FLAGS}\s*=\s*!\s*(?:\w+\.)?{_BOOST_FLAGS}\b"
+    rf"|\bset\w*Enabled\s*\(\s*!\s*(?:\w+\.)?{_BOOST_FLAGS}\s*\)"
     # Same force-on with the literal first: enabled = true || cond
     # / setEnabled(true || cond) never reads config either.
     rf"|\b{_BOOST_FLAGS}\s*\|?=\s*(?:true|Boolean\.TRUE)\s*\|\|"

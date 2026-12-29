@@ -31,7 +31,20 @@ def row(flag, **over):
     return r
 
 
-def run(rows, fields=FIELDS):
+def run(rows, fields=FIELDS, expand=True):
+    if expand:
+        # Protocol is 3 runs/side: expand each case row to 3 runs
+        # with +-1MB RSS jitter so distinct-row counting sees 3.
+        expanded = []
+        for r in rows:
+            for i in range(3):
+                r2 = dict(r); r2["run"] = i + 1
+                try:
+                    r2["idle_rss_kb"] = int(r["idle_rss_kb"]) + i * 1024
+                except (TypeError, ValueError):
+                    pass
+                expanded.append(r2)
+        rows = expanded
     buf = io.StringIO()
     w = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
     w.writeheader()
@@ -158,6 +171,19 @@ def main():
     print(f"{'ok  ' if ok else 'FAIL'} no tps column -> PASS "
           f"(exit={code})")
     failed += 0 if ok else 1
+    # 1 run/side is not a median: INCOMPLETE, never PASS.
+    code, out = run([row("false"), row("true")], expand=False)
+    ok = code == 2 and "INCOMPLETE" in out and "\nPASS" not in out
+    print(f"{'ok  ' if ok else 'FAIL'} single run/side -> INCOMPLETE "
+          f"(exit={code})")
+    failed += 0 if ok else 1
+    # Same row pasted 3x counts once: still INCOMPLETE.
+    code, out = run([row("false")] * 3 + [row("true")] * 3,
+                    expand=False)
+    ok = code == 2 and "INCOMPLETE" in out and "\nPASS" not in out
+    print(f"{'ok  ' if ok else 'FAIL'} duplicated rows -> INCOMPLETE "
+          f"(exit={code})")
+    failed += 0 if ok else 1
     # Missing file: clean ERROR, exit 2, no traceback.
     p = subprocess.run([sys.executable, "-B", str(SCRIPT),
                         "/nonexistent/bench.csv"],
@@ -166,7 +192,7 @@ def main():
     print(f"{'ok  ' if ok else 'FAIL'} missing file -> ERROR exit 2 "
           f"(exit={p.returncode})")
     failed += 0 if ok else 1
-    print(f"{len(CASES) + 3 - failed}/{len(CASES) + 3} cases passed")
+    print(f"{len(CASES) + 5 - failed}/{len(CASES) + 5} cases passed")
     return 1 if failed else 0
 
 

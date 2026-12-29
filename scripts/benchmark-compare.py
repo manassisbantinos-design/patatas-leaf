@@ -16,6 +16,8 @@ row is INCOMPLETE exit 2, never PASS):
   counted row must share the same non-empty world and seed (same
   world copy / seed for off and on). Legacy CSVs without the columns
   still compare, but provenance is then unverified.
+- at least 3 distinct valid rows per side (3-run median protocol;
+  duplicated rows count once).
 - engage_log / state_wiring, when present: EVERY such column must
   agree - flag-on rows contain "Ferrite FastMap engaged" (FastMap-
   backed State wiring proof) and no "Ferrite FastMap off", flag-off
@@ -91,6 +93,23 @@ def valid_rows(flag):
     return out
 
 off, on = valid_rows("false"), valid_rows("true")
+
+# BENCHMARK.md protocol is 3 runs each, median. A single lucky run
+# per side (or the same row pasted 3x) is not a median and must not
+# PASS: require >=3 DISTINCT valid metric tuples per side.
+def distinct(valid):
+    seen, out = set(), []
+    for v in valid:
+        key = (v[0], v[1], v[3])
+        if key not in seen:
+            seen.add(key); out.append(v)
+    return out
+
+off, on = distinct(off), distinct(on)
+if len(off) < 3 or len(on) < 3:
+    print(f"INCOMPLETE: need >=3 distinct valid runs per side "
+          f"(off={len(off)} on={len(on)}); 1-run medians do not PASS")
+    sys.exit(2)
 
 # Same world/seed across every counted row, when provenance is recorded.
 if cols & {"world", "seed"}:

@@ -176,3 +176,10 @@ faked; each patch config-flagged and benchmark-gated.
   lifts; shed-down and both-off stock restore stay immediate.
   Mirror + Java test cases added; still default-off, no engine
   anchor, Honor A/B pending.
+- 2026-12-29: compat-guard strip fix — `check-compat-defaults.py`
+  stripped comments before strings, so `//`/`/*` inside a string
+  literal (e.g. a URL) hid a real `enabled = true;` after it from
+  the default-off guard. Now the same single-pass scanner as
+  `apply-ferrite-nms.py`; regression cases (hidden force-on fails,
+  comment/string mentions pass) in `test_integrate_into_leaf.py`.
+  Guard-only change: no boost, default or engine behaviour moves.

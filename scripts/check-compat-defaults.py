@@ -17,17 +17,45 @@ fail = []
 
 
 def strip_noncode(text):
-    """Remove comments, text blocks and string/char literals.
+    """Blank comments, text blocks and string/char literals.
 
     Config comments legitimately say 'enabled=true is a no-op'; only
-    real code assignments must trip the guard.
+    real code assignments must trip the guard. Single pass, same
+    scanner as apply-ferrite-nms.py: the old regex chain stripped
+    comments before strings, so a '//' or '/*' inside a string
+    literal (e.g. a URL) ate the rest of the line/block and hid a
+    real `enabled = true;` after it from FORCE_ON. Length and
+    newlines preserved.
     """
-    text = re.sub(r'""".*?"""', '""', text, flags=re.S)
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-    text = re.sub(r"//[^\n]*", "", text)
-    text = re.sub(r'"(?:\\.|[^"\\])*"', '""', text)
-    text = re.sub(r"'(?:\\.|[^'\\])'", "''", text)
-    return text
+    out = list(text)
+    i, n = 0, len(text)
+    while i < n:
+        two = text[i:i + 2]
+        if two == "//":
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out[i:j] = " " * (j - i)
+            i = j
+        elif two == "/*":
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out[i:j] = ["\n" if c == "\n" else " " for c in text[i:j]]
+            i = j
+        elif text.startswith('"""', i):
+            j = text.find('"""', i + 3)
+            j = n if j < 0 else j + 3
+            out[i:j] = ["\n" if c == "\n" else " " for c in text[i:j]]
+            i = j
+        elif text[i] in "\"'":
+            quote, j = text[i], i + 1
+            while j < n and text[j] != quote and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            j = min(j + 1, n)
+            out[i:j] = " " * (j - i)
+            i = j
+        else:
+            i += 1
+    return "".join(out)
 
 
 # Any unconditional force-on in real code, not just the declaration:

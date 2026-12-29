@@ -65,4 +65,48 @@ with tempfile.TemporaryDirectory() as tmp:
         capture_output=True, text=True)
     check(r.returncode != 0, "non-Leaf dir must fail")
 
+# Compat-guard strip regression: '//' or '/*' inside a string literal
+# must not hide a real force-on after it (old regex chain stripped
+# comments first and ate the rest of the line/block). End-to-end on a
+# fake tree: clean passes, hidden force-on fails, comment/string
+# mentions of enabled=true still pass.
+with tempfile.TemporaryDirectory() as tmp:
+    root = pathlib.Path(tmp)
+    (root / "scripts").mkdir()
+    (root / "patches").mkdir()
+    guard = root / "scripts/check-compat-defaults.py"
+    guard.write_bytes((ROOT / "scripts/check-compat-defaults.py").read_bytes())
+    modules = [f"Mod{i}" for i in range(10)]
+    (root / "scripts/integrate-into-leaf.sh").write_text(
+        "PACKAGES=(chunk)\nMODULES=(" + " ".join(modules) + ")\n")
+    (root / "integration").mkdir()
+    for name in modules:
+        (root / f"integration/{name}.java").write_text(
+            "public static boolean enabled = false;\n")
+    chunk = root / "prototype/src/main/java/org/dreeam/leaf/chunk"
+    chunk.mkdir(parents=True)
+    for i in range(8):
+        (chunk / f"P{i}.java").write_text(
+            "public static final boolean DEFAULT_ENABLED = false;\n")
+
+    def guard_rc():
+        return subprocess.run(
+            ["python3", str(guard)], capture_output=True, text=True)
+
+    check(guard_rc().returncode == 0, "compat guard clean tree must pass")
+    victim = root / "integration/Mod0.java"
+    clean = victim.read_text()
+    for plant, want_fail, label in (
+        ('String u = "https://x"; enabled = true;\n', True,
+         "'//' in string hides force-on"),
+        ('String u = "/*"; enabled = true; String v = "*/";\n', True,
+         "'/*' in string hides force-on"),
+        ('// enabled = true\nString s = "enabled = true";\n', False,
+         "comment/string mention must not trip guard"),
+    ):
+        victim.write_text(clean + plant)
+        r = guard_rc()
+        check((r.returncode != 0) == want_fail,
+              f"compat guard {label}: rc={r.returncode} {r.stdout}")
+
 print(f"INTEGRATE TEST PASS: {checks} checks")

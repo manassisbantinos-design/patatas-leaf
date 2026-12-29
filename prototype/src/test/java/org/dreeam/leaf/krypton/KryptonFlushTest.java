@@ -89,6 +89,27 @@ public final class KryptonFlushTest {
         eq(Decision.HOLD, big.onPacket(50, false, 1_000L));
         eq(Long.MAX_VALUE, big.nanosUntilFlush(999L));
 
+        // Disable mid-queue (config reload): held bytes still
+        // drain via timer and via next packet, never stranded.
+        var dis = new KryptonFlushConsolidator(true);
+        eq(Decision.HOLD, dis.onPacket(50, false, 0));
+        dis.setEnabled(false);
+        eq(Decision.FLUSH, dis.onTimer());
+        eq(0, dis.queuedBytes());
+        var dis2 = new KryptonFlushConsolidator(true);
+        eq(Decision.HOLD, dis2.onPacket(50, false, 0));
+        dis2.setEnabled(false);
+        eq(Decision.FLUSH, dis2.onPacket(50, false, 0));
+        eq(0, dis2.queuedBytes());
+        // Passthrough + held together: one flush, counted once.
+        var pt = new KryptonFlushConsolidator(true);
+        pt.onPassthroughWrite();
+        eq(Decision.HOLD, pt.onPacket(50, false, 0));
+        long before = pt.flushes();
+        eq(Decision.FLUSH, pt.onChannelInactive());
+        eq(before + 1, pt.flushes());
+        eq(Decision.HOLD, pt.onChannelInactive());
+
         // Counters for A/B metrics.
         eq(2L, c.packetsHeld());
         if (c.flushes() < 1) throw new AssertionError("flushes");

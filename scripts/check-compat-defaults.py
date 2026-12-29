@@ -103,6 +103,13 @@ FORCE_ON_LITERAL_PARSE = re.compile(
 # code, so comments/string mentions do not trip it.
 AMBIGUOUS_COERCION = re.compile(
     r"\bBoolean\.getBoolean\s*\("
+    # System property / env var is not the config file either: a
+    # -Dpatatas.boost=yes or exported env on the phone must not arm
+    # a boost the user left default-off in config.
+    rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*(?:System\.getProperty\s*\("
+    r"|System\.getenv\s*\()"
+    r"|\bset\w*Enabled\s*\([^;]*(?:System\.getProperty\s*\("
+    r"|System\.getenv\s*\()"
     rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*(?:\.isEmpty\s*\(\)|!=\s*null"
     r"|==\s*null|\.getString\s*\()"
     r"|\bset\w*Enabled\s*\([^;]*(?:\.isEmpty\s*\(\)|!=\s*null"

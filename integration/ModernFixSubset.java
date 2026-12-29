@@ -20,9 +20,12 @@ public class ModernFixSubset extends ConfigModules {
     @Override
     public void onLoaded() {
         config.addCommentRegionBased(getBasePath(), """
-                ModernFix server subset (Patatas Leaf): deferrable
-                startup tasks, reload-cache cap, memory trim.
-                Default off until A/B benchmarked.""",
+                ModernFix server subset (Patatas Leaf).
+                PARTIALLY WIRED: only the Done hook runs; no
+                deferrable-task, reload-cache or trim-hook call
+                sites yet, so enabled=true is currently
+                effectively a no-op. Default off until those
+                land and A/B is benchmarked.""",
             """
                 ModernFix 服务器子集 (Patatas Leaf)。
                 默认关闭，基准测试通过后再开启.""");

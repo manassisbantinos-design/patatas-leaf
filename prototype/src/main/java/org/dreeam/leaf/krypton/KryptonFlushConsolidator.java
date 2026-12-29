@@ -15,7 +15,12 @@ public final class KryptonFlushConsolidator {
 
     public enum Decision { HOLD, FLUSH }
 
-    private final boolean enabled;
+    // Volatile + settable: a Leaf config reload toggles
+    // KryptonConfig at runtime, and an already-installed handler
+    // syncs this from the live config (see KryptonFlushHandler),
+    // so rollback takes effect on live PLAY connections instead
+    // of only at the next protocol setup.
+    private volatile boolean enabled;
     private final int flushBytes;
     private final long flushDelayNanos;
 
@@ -116,6 +121,9 @@ public final class KryptonFlushConsolidator {
         flushes++;
         return Decision.FLUSH;
     }
+
+    public boolean isEnabled() { return enabled; }
+    public void setEnabled(boolean enabled) { this.enabled = enabled; }
 
     public int queuedBytes() { return queuedBytes; }
     public long packetsHeld() { return packetsHeld; }

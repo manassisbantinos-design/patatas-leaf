@@ -25,15 +25,36 @@ public final class KryptonFlushHandler extends ChannelDuplexHandler {
     public static final String HANDLER_NAME = "patatas_krypton_flush";
 
     private final KryptonFlushConsolidator consolidator;
+    // Production handler follows the live config: Leaf config
+    // reload re-runs KryptonNetwork.onLoaded -> setEnabled at
+    // runtime, so a construction-time snapshot would keep
+    // consolidating on live PLAY connections after a rollback to
+    // enabled=false (until reconfiguration/disconnect). Syncing
+    // per write/flush makes rollback (and re-enable) immediate;
+    // held bytes drain on the first stock flush. Test-injected
+    // consolidators keep their fixed enabled state.
+    private final boolean followConfig;
     private volatile boolean playState;
     private ScheduledFuture<?> timer;
 
     public KryptonFlushHandler() {
-        this(new KryptonFlushConsolidator(KryptonConfig.enabled()));
+        this(new KryptonFlushConsolidator(KryptonConfig.enabled()), true);
     }
 
     KryptonFlushHandler(KryptonFlushConsolidator consolidator) {
+        this(consolidator, false);
+    }
+
+    private KryptonFlushHandler(KryptonFlushConsolidator consolidator,
+                                boolean followConfig) {
         this.consolidator = consolidator;
+        this.followConfig = followConfig;
+    }
+
+    private void syncConfig() {
+        if (followConfig) {
+            consolidator.setEnabled(KryptonConfig.enabled());
+        }
     }
 
     /** Called by the Connection hook when outbound protocol = PLAY. */
@@ -47,6 +68,7 @@ public final class KryptonFlushHandler extends ChannelDuplexHandler {
 
     @Override
     public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
+        syncConfig();
         if (!playState) {
             // Handshake/status/login/configuration: stock behaviour,
             // never hold (disconnect/keepalive-class safety). Bytes
@@ -88,8 +110,12 @@ public final class KryptonFlushHandler extends ChannelDuplexHandler {
     public void flush(ChannelHandlerContext ctx) {
         // Vanilla flush() is advisory while consolidating small
         // packets; the latency-cap timer / queue-size / urgent paths
-        // force the real flush. Nothing held = pass through.
-        if (playState && consolidator.queuedBytes() > 0) {
+        // force the real flush. Nothing held = pass through. After
+        // a config-reload rollback the flush is stock again: never
+        // swallowed, held bytes drain below.
+        syncConfig();
+        if (playState && consolidator.isEnabled()
+                && consolidator.queuedBytes() > 0) {
             return; // swallowed: timer/urgent/size will flush
         }
         // Outside PLAY a vanilla flush is never swallowed, even
@@ -154,6 +180,21 @@ public final class KryptonFlushHandler extends ChannelDuplexHandler {
             ctx.flush();
         }
         ctx.close(promise);
+    }
+
+    @Override
+    public void disconnect(ChannelHandlerContext ctx,
+                           ChannelPromise promise) {
+        // Same hole as close(): for NIO socket channels disconnect
+        // closes the underlying socket, so held/passthrough bytes
+        // still waiting on the timer would be discarded with the
+        // outbound buffer. Flush first, then disconnect.
+        cancelTimer();
+        if (consolidator.onChannelInactive()
+                == KryptonFlushConsolidator.Decision.FLUSH) {
+            ctx.flush();
+        }
+        ctx.disconnect(promise);
     }
 
     private void armTimer(ChannelHandlerContext ctx) {

@@ -7,16 +7,20 @@ Validity gates (a row failing any is excluded; a side with no valid
 row is INCOMPLETE exit 2, never PASS):
 - boot_seconds / idle_rss_kb: finite and > 0 (inf/-inf/nan/<=0 would
   otherwise fake an infinite RSS gain).
-- tps, when the column exists: finite and > 0. Accepts a plain number
+- tps, when the column exists: finite, > 0 and <= 20 (the tick-rate
+  cap; >20 means a wrong column/parse, e.g. MSPT or a percent, and
+  previously passed the TPS gate trivially). Accepts a plain number
   or a raw console line ("TPS from last 1m, 5m, 15m: 20.0, ...",
   first value after the colon); "n/a"/empty rows do not count.
 - world + seed, when either column exists: both required, and every
   counted row must share the same non-empty world and seed (same
   world copy / seed for off and on). Legacy CSVs without the columns
   still compare, but provenance is then unverified.
-- engage_log / state_wiring, when present: flag-on rows must contain
-  "Ferrite FastMap engaged" (FastMap-backed State wiring proof),
-  flag-off rows must contain "Ferrite FastMap off" and no "engaged".
+- engage_log / state_wiring, when present: EVERY such column must
+  agree - flag-on rows contain "Ferrite FastMap engaged" (FastMap-
+  backed State wiring proof) and no "Ferrite FastMap off", flag-off
+  rows the reverse. Both phrases in one field, or the two columns
+  disagreeing (stale/concatenated log), is not proof.
 """
 import csv, math, re, statistics, sys
 path = sys.argv[1] if len(sys.argv) > 1 else "benchmark-results.csv"
@@ -38,16 +42,22 @@ def num(value):
     return v if math.isfinite(v) and v > 0 else None
 
 def tps_num(value):
-    """TPS from a plain number or raw 'tps' console line, else None."""
+    """TPS from a plain number or raw 'tps' console line, else None.
+
+    Capped at 20: TPS cannot exceed the tick rate, so e.g. 200 is a
+    wrong-column/parse error, not a perfect score - finite-only
+    checking let it PASS the >= baseline-0.2 gate trivially.
+    """
     v = num(value)
-    if v is not None:
-        return v
-    if isinstance(value, str) and ":" in value:
-        m = re.search(r"[-+0-9.eE]+|[-+]?inf|nan", value.split(":", 1)[1],
+    if v is None and isinstance(value, str) and ":" in value:
+        # Value is after the LAST colon: real lines carry a
+        # "[19:13:43 INFO]:" timestamp, and splitting on the first
+        # colon parsed the minute (13) as TPS, hiding a collapse.
+        m = re.search(r"[-+0-9.eE]+|[-+]?inf|nan", value.rsplit(":", 1)[1],
                       re.IGNORECASE)
         if m:
-            return num(m.group(0))
-    return None
+            v = num(m.group(0))
+    return v if v is not None and v <= 20.0 + 1e-9 else None
 
 def valid_rows(flag):
     out = []
@@ -60,15 +70,23 @@ def valid_rows(flag):
         tps = tps_num(r.get("tps")) if "tps" in cols else None
         if "tps" in cols and tps is None:
             continue
-        engage_col = next((c for c in ("engage_log", "state_wiring")
-                           if c in cols), None)
-        if engage_col:
+        # All engage-proof columns present must agree, with no
+        # contradictory opposite phrase (previously only the first
+        # column was read and an on row could carry off+engaged).
+        bad_engage = False
+        for engage_col in ("engage_log", "state_wiring"):
+            if engage_col not in cols:
+                continue
             log = r.get(engage_col) or ""
-            if flag == "true" and "Ferrite FastMap engaged" not in log:
-                continue
-            if flag == "false" and ("Ferrite FastMap off" not in log
-                                    or "Ferrite FastMap engaged" in log):
-                continue
+            want, forbid = (("Ferrite FastMap engaged",
+                             "Ferrite FastMap off") if flag == "true"
+                            else ("Ferrite FastMap off",
+                                  "Ferrite FastMap engaged"))
+            if want not in log or forbid in log:
+                bad_engage = True
+                break
+        if bad_engage:
+            continue
         out.append((boot, rss, r, tps))
     return out
 

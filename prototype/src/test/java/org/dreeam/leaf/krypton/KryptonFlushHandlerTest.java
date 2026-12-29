@@ -213,6 +213,69 @@ public final class KryptonFlushHandlerTest {
             ch.runPendingTasks();
             check(h.flushes() == 0, "empty close counts no flush");
         }
+        // Disconnect same turn as a HOLD write: NIO disconnect
+        // closes the socket, so held bytes flush first (close()
+        // parity); empty disconnect counts no flush.
+        {
+            KryptonFlushHandler h = new KryptonFlushHandler(
+                new KryptonFlushConsolidator(true));
+            h.setPlayState(true);
+            EmbeddedChannel ch = new EmbeddedChannel(h);
+            ch.write(bytes(40));
+            ch.flush(); // swallowed while held
+            ch.runPendingTasks();
+            check(ch.readOutbound() == null, "held pre-disconnect");
+            ch.disconnect();
+            ch.runPendingTasks();
+            check(ch.readOutbound() != null,
+                "disconnect flushes held bytes");
+            check(h.flushes() == 1, "disconnect flush counted once");
+            check(h.queuedBytes() == 0, "queue drained on disconnect");
+            ch.close();
+        }
+        {
+            KryptonFlushHandler h = new KryptonFlushHandler(
+                new KryptonFlushConsolidator(true));
+            h.setPlayState(true);
+            EmbeddedChannel ch = new EmbeddedChannel(h);
+            ch.disconnect();
+            ch.runPendingTasks();
+            check(h.flushes() == 0, "empty disconnect counts no flush");
+            ch.close();
+        }
+        // Config-reload rollback on a live PLAY connection: the
+        // production handler follows KryptonConfig, so toggling
+        // off mid-PLAY stops holding immediately (held bytes
+        // drain ahead of the next packet, vanilla flush no
+        // longer swallowed) instead of consolidating until the
+        // next protocol setup; re-enabling resumes holding.
+        try {
+            KryptonConfig.setEnabled(true);
+            KryptonFlushHandler h = new KryptonFlushHandler();
+            h.setPlayState(true);
+            EmbeddedChannel ch = new EmbeddedChannel(h);
+            ch.writeOutbound(bytes(10));
+            check(ch.readOutbound() == null, "held while enabled");
+            KryptonConfig.setEnabled(false); // Leaf reload rollback
+            ch.writeOutbound(bytes(10));
+            check(ch.readOutbound() != null, "rollback drains held");
+            check(ch.readOutbound() != null, "rollback write stock");
+            check(h.queuedBytes() == 0, "queue drained on rollback");
+            ch.writeOutbound(bytes(10));
+            check(ch.readOutbound() != null, "stock while rolled back");
+            KryptonConfig.setEnabled(true);
+            ch.writeOutbound(bytes(10));
+            check(ch.readOutbound() == null, "re-enable holds again");
+            KryptonConfig.setEnabled(false);
+            ch.flush(); // stock again: never swallowed
+            ch.runPendingTasks();
+            check(ch.readOutbound() != null,
+                "rollback vanilla flush drains held");
+            check(h.queuedBytes() == 0, "queue drained by flush");
+            ch.close();
+        } finally {
+            KryptonConfig.resetForTests();
+        }
         System.out.println("KryptonFlushHandlerTest OK");
     }
 }

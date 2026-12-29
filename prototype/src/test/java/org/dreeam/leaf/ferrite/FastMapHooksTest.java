@@ -100,6 +100,33 @@ public final class FastMapHooksTest {
         } finally {
             System.clearProperty("patatas.ferrite-fastmap");
         }
+        // sysprop uses the same tokens as the config parser: a start
+        // script forwarding yes/on/1 must not silently stay vanilla
+        // (Boolean.getBoolean would), and an explicit false is a
+        // hard rollback override over an already-set config flag.
+        try {
+            FerriteConfig.resetForTests();
+            for (String token : new String[] {"yes", "on", "1", " TRUE "}) {
+                System.setProperty("patatas.ferrite-fastmap", token);
+                if (!FastMapHooks.constructionEnabled())
+                    throw new AssertionError("sysprop token: " + token);
+            }
+            System.setProperty("patatas.ferrite-fastmap", "ture");
+            if (FastMapHooks.constructionEnabled())
+                throw new AssertionError("sysprop typo must fall back off");
+            FerriteConfig.setFastMapEnabled(true);
+            System.clearProperty("patatas.ferrite-fastmap");
+            if (!FastMapHooks.constructionEnabled())
+                throw new AssertionError("absent sysprop -> config flag");
+            for (String token : new String[] {"false", "off", "0"}) {
+                System.setProperty("patatas.ferrite-fastmap", token);
+                if (FastMapHooks.constructionEnabled())
+                    throw new AssertionError("explicit sysprop override: " + token);
+            }
+        } finally {
+            System.clearProperty("patatas.ferrite-fastmap");
+            FerriteConfig.resetForTests();
+        }
         // engagement signal: flag off = no count/no log even though
         // initialize() itself still wires; flag on = count per block,
         // log exactly once across repeated wirings.

@@ -1,12 +1,13 @@
 # Patatas Leaf fork — all boosts inside one fork
 
 **Patatas Leaf** is Manassis's Leaf fork (full authorization
-2026-12-25): one fork, better than stock Leaf, with every boost
+2026-12-25): one fork, aiming to be better than stock Leaf
+(not proven yet — see Status), with every boost
 ported inside — Lithium (18 patches already in Leaf, audit for
 gaps), FerriteCore FastMap, Krypton network, ModernFix server
 subset, C2ME chunk multithread, ScalableLux lighting, Noisium
 worldgen, ThreadTweak scheduling, AllTheLeaks vanilla-common
-fixes. (NOT-WIRED boosts: C2ME, ScalableLux and Noisium are
+fixes (partial only). (NOT-WIRED boosts: C2ME, ScalableLux and Noisium are
 config+prototype only, NOT wired into the chunk/light/worldgen
 engines yet: default off, and `enabled=true` is currently a
 no-op with a boot warn. ThreadTweak is wired (CI
@@ -14,7 +15,10 @@ no-op with a boot warn. ThreadTweak is wired (CI
 sizing + optional thread priority; virtual threads bypass both,
 `big-cores` still has no consumer). Lithium here is audit
 surface only, no tick wiring; Leaf already ships
-Lithium-derived patches. All boosts default off; no gain is
+Lithium-derived patches. AllTheLeaks is only partially wired:
+`enabled=true` caps the NodeEvaluator return pool only;
+clear-on-unload and soak leak detection are prototype+tests only,
+with no production caller yet. All boosts default off; no gain is
 proven yet.) ImmediatelyFast is client-only rendering, skipped
 server-side. Paired with Patatas Java (native Android ARM
 OpenJDK fork, GC tuning) in the patatas-java repo.
@@ -25,18 +29,24 @@ Goal: port FerriteCore's **server-side** RAM optimisations (FastMap
 blockstate neighbours first) into a Leaf fork, so PatatasMC's Leaf
 engine gets Ferrite-style RAM savings without Fabric.
 
-**Status (as of 2026-12-26 16:44 EET): not proven usable/stable,
-no proven gain.**
-Leaf head `313bfbe4a74a` has CI #37 green with artifacts
-(checked 2026-12-26 16:44 EET); before that `b1f940e` CI #36 green.
+**Status (as of 2026-12-26 22:44 EET): not proven usable/stable,
+no proven gain (~65% usable / ~35% stable estimate, unchanged).**
+Leaf head `b8e62a5` has CI #38 green (leaf-build +
+fastmap-unit-test, paperclip artifact); before that `313bfbe4a74a`
+CI #37 green, `b1f940e` CI #36 green. Further fixes staged
+locally, unpushed (incl. the 2026-12-26 21:44 batch), are not
+in CI #38 and are CI/phone-unverified. License blocker: no root
+LICENSE/NOTICE yet — Manassis must choose the licence for our
+Leaf code (plus copyright holder/year) before any publish.
 Previous head `73eba9c` had CI #35 succeeded with artifacts
 (checked 2026-12-26 13:44 EET); before that `1e2294b` CI #34
 succeeded, `3b66d76` CI #33 succeeded (CI #32 succeeded at
 `b388d8b`, workflow gate on the full prototype test suite).
 Boosts are default-off — CI green does not mean any boost is
 enabled, benchmark-proven, or phone/boot-verified as stable.
-Paired Patatas Java head `17e0693ce88d`, CI #25 in_progress
-as of 16:44 EET; CI #24 green at `cbdcf5a` before that. Likewise unpublished and phone-unverified.
+Paired Patatas Java: CI #26 green at `d8f765e5508c`; CI #25 green
+at `17e0693ce88d` before that; CI #24 green
+at `cbdcf5a` before that. Likewise unpublished and phone-unverified.
 Nothing published.
 Upstream checkouts under `upstream/` (Leaf `ver/26.1.2`,
 FerriteCore `26.1`, shallow clones, 2026-12-25) are reference
@@ -106,3 +116,39 @@ startup/RAM subset (0003), C2ME chunk multithread (0004, last,
 hardest). Honest per-boost assessment, licences, gain estimates
 and risks: `BOOST-ROADMAP.md`. No mod jars in plugins/, nothing
 faked; each patch config-flagged and benchmark-gated.
+
+## Audits 2026-12-28 (no wiring, no gain claimed)
+- `NATIVE-COMPRESSION-AUDIT.md` — Paper/Leaf already carry
+  libdeflate natives (Velocity/crumple) but glibc/musl aarch64
+  only, no Android bionic `.so`; zstd impossible on the wire,
+  region `lz4` A/B first. Gate prototype: `NativeCompressionGate`.
+- `LAZY-NBT-PALETTE-AUDIT.md` — vanilla single-value palette
+  already covers empty sections; mutable sharing / lazy NBT =
+  corruption risk, measure heap first. Gate: `SectionSharingGate`.
+- `VIEW-DISTANCE-AUDIT.md` — no-tick view distance is now
+  view vs simulation distance; app 6/3, recommended A/B 6/4.
+  Policy prototype: `ViewDistancePolicy`.
+- 2026-12-29: `SimulationDistanceGovernor` prototype (default
+  off, no server caller) — MSPT-p95 step-down of simulation
+  distance with hysteresis/cooldown, closing the audit gap
+  where the app watcher only lowers view-distance. Mirror-
+  tested in Python; Java compile + phone A/B still pending.
+- 2026-12-29: `ChunkSendThrottle` prototype (default off, no
+  server caller) — MSPT-tiered per-player chunk-send cap
+  (full ≤35 ms, half ≤45 ms, quarter above, floor 1/tick) to
+  spread the join/teleport send burst; delay only, queue order
+  untouched. Mirror-tested in Python; Java compile + phone
+  A/B (join time vs MSPT p95) still pending.
+- 2026-12-29: `AutosaveStaggerPolicy` prototype (default off,
+  no server caller) — deterministic per-chunk autosave slot
+  (splitmix64) spreading the stock save burst over the whole
+  interval; once per interval per chunk, crash-loss bound
+  unchanged. Mirror-tested in Python; Java compile + phone
+  A/B (worst tick at autosave boundary) still pending.
+- 2026-12-29: `ThermalShedPolicy` prototype (default off, no
+  server caller) — battery-temperature shed levels capping
+  simulation distance (enter 42/45 C, exit 40/43 C hysteresis,
+  bad sensor holds level), complementing the MSPT governor on
+  the throttling phone; only bites when simulation >= 4.
+  Mirror-tested in Python; Java compile + phone A/B (temp +
+  MSPT p95 over loaded soak) still pending.

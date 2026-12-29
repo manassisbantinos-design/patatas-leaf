@@ -1,6 +1,10 @@
-// Patatas Leaf prototype — ThreadTweak (MIT) config surface, not wired
-// into Leaf executors yet. Pure sizing logic, unit-tested, benchmark-
-// gated. Default = current Leaf/app behaviour (7 of 8 cores on phone).
+// Patatas Leaf — ThreadTweak (MIT) sizing logic, WIRED in CI via
+// scripts/apply-core-wiring.py into ExecutorFactory
+// .buildFoliaAsyncSchedulerExecutor (pool core = workers(cores,
+// configured) only when performance.thread-tweak.enabled=true;
+// default off = stock max(4, cores/2)). Pure logic, unit-tested,
+// benchmark-gated; no gain proven. big-cores stays a no-op (see
+// integration/ThreadTweak.java).
 package org.dreeam.leaf.threadtweak;
 
 /** Thread-pool sizing for chunk/worldgen workers on small ARM phones. */

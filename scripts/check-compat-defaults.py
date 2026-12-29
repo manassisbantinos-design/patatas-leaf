@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Static plugin-compat guard (no boot, no network).
+
+Fails if: any integration boost defaults on, any prototype config
+defaults on, any Bukkit/Paper API reference appears in
+prototype/integration/patches/scripts, or a patch touches a path
+outside net.minecraft / org.dreeam.leaf. Default-off + zero API
+surface is what keeps Essentials/AuthMe/Geyser-class plugins safe.
+Run from repo root: python3 scripts/check-compat-defaults.py
+"""
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+fail = []
+
+
+def strip_noncode(text):
+    """Remove comments, text blocks and string/char literals.
+
+    Config comments legitimately say 'enabled=true is a no-op'; only
+    real code assignments must trip the guard.
+    """
+    text = re.sub(r'""".*?"""', '""', text, flags=re.S)
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"//[^\n]*", "", text)
+    text = re.sub(r'"(?:\\.|[^"\\])*"', '""', text)
+    text = re.sub(r"'(?:\\.|[^'\\])'", "''", text)
+    return text
+
+
+# Any unconditional force-on in real code, not just the declaration:
+# a later `enabled = true;` after config load, or set*Enabled(true),
+# would silently break the default-off (= stock Leaf) promise.
+FORCE_ON = re.compile(
+    r"\b(?:enabled|DEFAULT_ENABLED)\s*=\s*true\b"
+    r"|\bset\w*Enabled\s*\(\s*true\s*\)")
+
+integration = sorted((ROOT / "integration").glob("*.java"))
+if len(integration) != 9:
+    fail.append(f"integration modules: {len(integration)} != 9")
+for f in integration:
+    text = f.read_text()
+    if "public static boolean enabled = false;" not in text:
+        fail.append(f"{f.name}: missing 'enabled = false' default")
+    if FORCE_ON.search(strip_noncode(text)):
+        fail.append(f"{f.name}: force-on assignment in code")
+
+proto_main = ROOT / "prototype/src/main"
+defaults = [p for p in proto_main.rglob("*.java")
+            if "DEFAULT_ENABLED = false" in p.read_text()]
+# 8/9: ThreadTweak has no such constant (pure sizing logic,
+# default comes from integration/ThreadTweak.java = false).
+if len(defaults) < 8:
+    fail.append(f"prototype DEFAULT_ENABLED=false files: {len(defaults)} < 8")
+for p in proto_main.rglob("*.java"):
+    if FORCE_ON.search(strip_noncode(p.read_text())):
+        fail.append(f"{p.relative_to(ROOT)}: force-on assignment in code")
+
+api = re.compile(r"org\.bukkit|io\.papermc|leaf-api|paper-api")
+for area in ("prototype", "integration", "patches", "scripts"):
+    for p in (ROOT / area).rglob("*"):
+        if p.is_file() and p.suffix in (".java", ".patch", ".py", ".sh", ".txt"):
+            if p.name == Path(__file__).name:
+                continue
+            if api.search(p.read_text(errors="ignore")):
+                fail.append(f"{p.relative_to(ROOT)}: Bukkit/Paper API reference")
+
+for patch in sorted((ROOT / "patches").glob("*.patch")):
+    for line in patch.read_text(errors="ignore").splitlines():
+        # Both sides: a deletion has +++ /dev/null, so checking only
+        # +++ would let a patch delete an API file unseen.
+        if line.startswith(("+++ b/", "--- a/")):
+            target = line[6:]
+            if "net/minecraft/" not in target and "org/dreeam/leaf/" not in target:
+                fail.append(f"{patch.name}: patch target outside NMS/Leaf: {target}")
+
+if fail:
+    print("COMPAT GUARD FAIL")
+    for item in fail:
+        print(" -", item)
+    sys.exit(1)
+print(f"COMPAT GUARD PASS: {len(integration)}/9 integration default-off, "
+      f"{len(defaults)} prototype DEFAULT_ENABLED=false, "
+      "0 Bukkit/Paper API refs, patch targets NMS/Leaf only")

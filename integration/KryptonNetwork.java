@@ -22,7 +22,8 @@ public class KryptonNetwork extends ConfigModules {
     public void onLoaded() {
         config.addCommentRegionBased(getBasePath(), """
                 Krypton network flush consolidation (Patatas Leaf).
-                Batches small packets, compresses only when it pays.
+                Batches small packets only; compression policy is
+                prototype+tests only, not wired into the handler yet.
                 Default off until A/B benchmarked with players.""",
             """
                 Krypton 网络刷新合并 (Patatas Leaf)。

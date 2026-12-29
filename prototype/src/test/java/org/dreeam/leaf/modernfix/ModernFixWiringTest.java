@@ -61,6 +61,16 @@ public final class ModernFixWiringTest {
         ModernFixWiring.onServerDone();
         if (ModernFixWiring.deferredCount() != 0)
             throw new AssertionError("done drains");
+        // Regression: defer accepted while on, toggled off before
+        // Done — onServerDone must still drain it (caller skipped
+        // the inline run), not drop it / leak the queue.
+        AtomicInteger toggledRan = new AtomicInteger();
+        if (!ModernFixWiring.defer("toggled", toggledRan::incrementAndGet, 700))
+            throw new AssertionError("defer toggled");
+        ModernFixConfig.setEnabled(false);
+        ModernFixWiring.onServerDone();
+        if (toggledRan.get() != 1 || ModernFixWiring.deferredCount() != 0)
+            throw new AssertionError("off-before-Done dropped deferred task");
         ModernFixConfig.resetForTests(); ModernFixWiring.resetForTests();
         System.out.println("ModernFixWiringTest OK");
     }

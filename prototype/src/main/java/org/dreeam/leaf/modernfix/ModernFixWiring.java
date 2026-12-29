@@ -125,7 +125,11 @@ public final class ModernFixWiring {
     }
     /** Single Done hook for the NMS patch: deferred FIFO, then trim. */
     public static void onServerDone() {
-        if (!ModernFixConfig.enabled()) return; // off = stock, no-op
+        // Always drain: defer() only queues while enabled, and the
+        // caller skipped its inline run trusting this hook, so
+        // toggling off before Done must not silently drop accepted
+        // tasks (or leak the queue). Never enabled = empty queue,
+        // so default-off stays stock. Trim still gated inside.
         runDeferred();
         trimIfNeeded();
     }

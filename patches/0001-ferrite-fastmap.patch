@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Patatas Leaf prototype <noreply@patatasmc.gr>
-Date: Thu, 25 Dec 2026 16:39:58 +0200
+Date: Tue, 29 Dec 2026 03:23:00 +0200
 Subject: [PATCH] Ferrite FastMap blockstate neighbours (prototype)
 
 Port of the FerriteCore (MIT) FastMap idea, summary.md point 2: one
@@ -9,38 +9,41 @@ neighbour Table per state. Config flag performance.ferrite-fastmap,
 default false = vanilla path unchanged (A/B + rollback).
 
 STATUS / HOW TO APPLY (read before applying):
-- NMS hunks NOT applied yet. Ferrite sources (FastMap/FastMapHooks/
-  FerriteConfig) compile+unit-test green on local JDK 25 and inside
-  the CI paperclip (Leaf run #8), which boot-tested Done in the VM
-  at -Xmx700M with the hook inactive (flag default off).
-- This single file mixes two paperweight roots for transport:
+- REGENERATED 2026-12-29 (hourly audit): previous revision was stale
+  vs prototype -- it omitted FastMapHooks.java entirely while its
+  NMS hunks called it (would not compile), used private
+  some.propertyKeys + bare Property<?> in the helper, lacked the
+  singleton keys.length==0 guard and patatasClearNeighbors() in the
+  setter. Source hunks below are now verbatim copies of
+  prototype/src/main/java/org/dreeam/leaf/ferrite/{FastMap,
+  FastMapHooks,FerriteConfig}.java; NMS added lines are the exact
+  code scripts/apply-ferrite-nms.py injects (HELPER + holder edits).
+- NMS hunks still NOT directly applicable: this file mixes two
+  paperweight roots for transport:
   (a) leaf-server/src/main/java/org/dreeam/leaf/ferrite/*.java are
-      plain Leaf server sources: copy them into the Leaf tree as-is.
+      plain Leaf server sources: copy them into the Leaf tree as-is
+      (scripts/integrate-into-leaf.sh does exactly this).
   (b) net/minecraft/... hunks belong in a paperweight feature patch
-      (leaf-server/minecraft-patches/features/NNNN-Ferrite-FastMap.patch,
-      renumber after existing patches) and their context lines are
-      PLACEHOLDERS that will not match generated NMS sources.
-      CONTEXT-REGEN REQUIRED: run ./gradlew applyPatches on JDK 25,
-      edit the generated StateHolder/StateDefinition, then regenerate
-      this patch with the paperweight rebuild task. Do not force-apply.
-- Config wiring done: integration/FerriteFastMap.java (Leaf config
+      and their context lines are PLACEHOLDERS that will not match
+      generated NMS sources. CONTEXT-REGEN REQUIRED: run
+      ./gradlew applyAllPatches on JDK 25, then either run
+      scripts/apply-ferrite-nms.py (anchor-edits generated sources,
+      fails loud on drift) or edit generated StateHolder/
+      StateDefinition by hand and regenerate with rebuildPatches.
+      Do not force-apply this file.
+- Config wiring: integration/FerriteFastMap.java (Leaf config
   module, performance.ferrite-fastmap.enabled, default false) calls
   FerriteConfig.setFastMapEnabled. Construction is gated earlier by
-  -Dpatatas.ferrite-fastmap=true (StateDefinitions build during
-  registry bootstrap, before config modules load); the app/start
-  script must set it from the same config value.
-- Call sites (FerriteCore 26.1 mixin points, verified against
-  upstream mixins): createMultiPropertyStates replaces the
-  states.forEach neighbour-population with patatasInitFastMap(
-  states.values()); createSinglePropertyStates calls
-  patatasInitFastMap(states) after ImmutableList build and skips
-  initializeNeighbors. Singleton (0-property) states keep vanilla
-  neighbours. Vanilla still allocates transient S[][] neighbour
-  arrays during construction; the saving is retained RAM only.
+  -Dpatatas.ferrite-fastmap (StateDefinitions build during registry
+  bootstrap, before config modules load; FastMapHooks.
+  constructionEnabled, default off); the app/start script must set
+  it from the same config value.
+- Call sites: patatasInitFastMap(finished states) before the return
+  of createMultiPropertyStates / createSinglePropertyStates;
+  singleton (0-property) states keep vanilla neighbours.
 - Verify before any claim: every-blockstate neighbour round-trip,
   world load/save identical, A/B idle RSS/heap/TPS flag on/off
-  (scripts/benchmark-ab.sh, BENCHMARK.md).
-
+  (scripts/benchmark-ab.sh, BENCHMARK.md). No gain proven yet.
 
 diff --git a/leaf-server/src/main/java/org/dreeam/leaf/ferrite/FastMap.java b/leaf-server/src/main/java/org/dreeam/leaf/ferrite/FastMap.java
 new file mode 100644
@@ -486,7 +489,184 @@ index 0000000000..0000000000
 +            + ", estimatedBytes=" + estimatedBytes() + "]";
 +    }
 +}
-
+diff --git a/leaf-server/src/main/java/org/dreeam/leaf/ferrite/FastMapHooks.java b/leaf-server/src/main/java/org/dreeam/leaf/ferrite/FastMapHooks.java
+new file mode 100644
+index 0000000000..0000000000
+--- /dev/null
++++ b/leaf-server/src/main/java/org/dreeam/leaf/ferrite/FastMapHooks.java
+@@ -0,0 +1,172 @@
++package org.dreeam.leaf.ferrite;
++
++import java.util.ArrayList;
++import java.util.Collection;
++import java.util.List;
++import java.util.Objects;
++import java.util.concurrent.atomic.AtomicBoolean;
++import java.util.concurrent.atomic.AtomicInteger;
++import java.util.function.Consumer;
++
++/**
++ * NMS glue for the StateHolder FastMap hook, kept NMS-free so it is
++ * unit-testable without generated Minecraft sources.
++ *
++ * <p>The paperweight patch (patches/0001) calls
++ * {@link #initialize(Collection, int[], ValueIndex, Setter)} from
++ * StateDefinition.createMultiPropertyStates / createSinglePropertyStates
++ * instead of vanilla neighbour-table population, and
++ * {@code FastMap.neighbour(index, propertyIndex, valueIndex)} from
++ * StateHolder.setValueInternal. Property order must be the
++ * StateHolder.propertyKeys order everywhere; valueIndex must be
++ * Property.getInternalIndex(value) (0..possibleValues-1), which the
++ * builder completeness check validates at boot: a wrong order/index
++ * mapping fails loud instead of returning wrong neighbours in game.
++ */
++public final class FastMapHooks {
++    // Engagement proof for A/B: boot-only (initialize), never on the
++    // neighbour-lookup hot path. Flag off = one gate check, no count,
++    // no log. Flag on = counter per wired block/fluid + exactly one
++    // log line, on the first FastMap-backed wiring.
++    private static final AtomicInteger ENGAGED_BLOCKS = new AtomicInteger();
++    private static final AtomicBoolean ENGAGEMENT_LOGGED = new AtomicBoolean();
++    private static volatile Consumer<String> engagementLog = System.out::println;
++
++    private FastMapHooks() {}
++
++    /** valueIndex of state's current value for property p. */
++    @FunctionalInterface
++    public interface ValueIndex<S> {
++        int valueIndex(S state, int property);
++    }
++
++    /** Store shared map + own index on the state (StateHolder fields). */
++    @FunctionalInterface
++    public interface Setter<S> {
++        void setFastMap(S state, FastMap<S> map, int index);
++    }
++
++    /**
++     * Build one FastMap for all states of a block/fluid and wire each
++     * state to it. Singleton (0 properties, 1 state) works: sizes=[]
++     * gives a 1-slot map. Throws on duplicate/missing slots.
++     */
++    public static <S> FastMap<S> initialize(
++            Collection<S> states, int[] sizes,
++            ValueIndex<S> valueIndex, Setter<S> setter) {
++        Objects.requireNonNull(states, "states");
++        Objects.requireNonNull(sizes, "sizes");
++        Objects.requireNonNull(valueIndex, "valueIndex");
++        Objects.requireNonNull(setter, "setter");
++        if (states.isEmpty()) {
++            throw new IllegalArgumentException("no states");
++        }
++        // Fail before wiring anything if the count cannot fill the map:
++        // neighbour tables are already skipped at this point, so a
++        // half-wired block would crash on first with() in game.
++        int expected = FastMap.totalStates(sizes);
++        if (states.size() != expected) {
++            throw new IllegalArgumentException(
++                "states " + states.size() + " != product(sizes) " + expected);
++        }
++        // Snapshot: callers pass live views (Map.values(), ImmutableList).
++        List<S> snapshot = new ArrayList<>(states);
++        FastMap.Builder<S> builder = FastMap.builder(sizes);
++        int[] indices = new int[snapshot.size()];
++        for (int i = 0; i < snapshot.size(); i++) {
++            S state = Objects.requireNonNull(snapshot.get(i), "state " + i);
++            int[] coords = new int[sizes.length];
++            for (int p = 0; p < sizes.length; p++) {
++                coords[p] = valueIndex.valueIndex(state, p);
++            }
++            // indexOf range-checks every coord: a wrong
++            // getInternalIndex mapping fails loud here, at boot.
++            indices[i] = FastMap.indexOf(coords, sizes);
++            builder.put(coords, state);
++        }
++        // Builder completeness + duplicate rejection already prove
++        // neighbour correctness given correct coords; validateComplete()
++        // is O(states*sum(sizes)) and stays a dev/test check, not boot.
++        FastMap<S> map = builder.build();
++        map.validateNoHoles();
++        // Setter must be plain field writes (patatasFastMap/patatasIndex)
++        // that cannot throw: there is no generic rollback once wiring
++        // starts, and vanilla neighbours were skipped.
++        for (int i = 0; i < snapshot.size(); i++) {
++            setter.setFastMap(snapshot.get(i), map, indices[i]);
++        }
++        noteEngagement(snapshot.size());
++        return map;
++    }
++
++    /**
++     * Record one successful FastMap wiring. No-op (returns false)
++     * when the construction gate is off, so a flag-off boot emits no
++     * signal at all; when on, increments {@link #engagementCount()}
++     * and logs exactly once (first wiring), returning true only for
++     * that first call. A/B proof: grep the boot log for "engaged".
++     */
++    static boolean noteEngagement(int states) {
++        if (!constructionEnabled()) {
++            return false;
++        }
++        ENGAGED_BLOCKS.incrementAndGet();
++        if (!ENGAGEMENT_LOGGED.compareAndSet(false, true)) {
++            return false;
++        }
++        engagementLog.accept("[PatatasLeaf] Ferrite FastMap engaged: "
++            + "first FastMap-backed state holder wired (states=" + states
++            + ", construction gate on)");
++        return true;
++    }
++
++    /** Blocks/fluids wired to a FastMap this boot (0 = never engaged). */
++    public static int engagementCount() {
++        return ENGAGED_BLOCKS.get();
++    }
++
++    /** True once the one-time engagement log line has been emitted. */
++    public static boolean engagementLogged() {
++        return ENGAGEMENT_LOGGED.get();
++    }
++
++    /** Test/dev only: clear counter + once-flag, restore stdout sink. */
++    static void resetEngagementForTests() {
++        ENGAGED_BLOCKS.set(0);
++        ENGAGEMENT_LOGGED.set(false);
++        engagementLog = System.out::println;
++    }
++
++    /** Test/dev only: capture the engagement line instead of stdout. */
++    static void setEngagementLogForTests(Consumer<String> sink) {
++        engagementLog = Objects.requireNonNull(sink, "sink");
++    }
++
++    /**
++     * Early-boot gate. StateDefinitions are built during registry
++     * bootstrap, before Leaf config modules load, so the config flag
++     * alone cannot decide neighbour-table vs FastMap construction.
++     * Gate construction on a system property (set by PatatasMC app /
++     * start script from the same config value); FerriteConfig flag
++     * remains the runtime/logged state. Default off = vanilla.
++     *
++     * <p>The property is parsed with the same tokens as the config
++     * value ({@link FerriteConfig#parseOrDefault}): Boolean.getBoolean
++     * only accepts "true", so a start script forwarding a config
++     * value of yes/on/1 would silently construct vanilla neighbours
++     * while the config log said on, invalidating the A/B. A present
++     * property decides alone, so an explicit
++     * {@code -Dpatatas.ferrite-fastmap=false} is a hard rollback
++     * override even if the config flag was already set; an absent or
++     * unparseable property falls back to the config flag (default
++     * off, the safe direction).
++     */
++    public static boolean constructionEnabled() {
++        String property = System.getProperty("patatas.ferrite-fastmap");
++        if (property == null) {
++            return FerriteConfig.fastMapEnabled();
++        }
++        return FerriteConfig.parseOrDefault(
++            property, FerriteConfig.fastMapEnabled());
++    }
++}
 diff --git a/leaf-server/src/main/java/org/dreeam/leaf/ferrite/FerriteConfig.java b/leaf-server/src/main/java/org/dreeam/leaf/ferrite/FerriteConfig.java
 new file mode 100644
 index 0000000000..0000000000
@@ -600,53 +780,52 @@ index 0000000000..0000000000
 +        return true;
 +    }
 +}
-
 diff --git a/net/minecraft/world/level/block/state/StateHolder.java b/net/minecraft/world/level/block/state/StateHolder.java
 --- a/net/minecraft/world/level/block/state/StateHolder.java
 +++ b/net/minecraft/world/level/block/state/StateHolder.java
-@@ StateHolder fields (context-regen after applyPatches) @@
-+    // PatatasLeaf start - Ferrite FastMap
-+    // Shared per-block map + own index; null/-1 = vanilla neighbours.
+@@ StateHolder fields after `protected final O owner;` (context-regen) @@
++
++    // PatatasLeaf - Ferrite FastMap: shared per-block map + own index.
++    // null/-1 = vanilla neighbours (flag off / singleton).
 +    public org.dreeam.leaf.ferrite.FastMap<S> patatasFastMap;
 +    public int patatasIndex = -1;
++
++    net.minecraft.world.level.block.state.properties.Property<?>[] patatasPropertyKeys() {
++        return this.propertyKeys;
++    }
++
++    void patatasClearNeighbors() {
++        this.neighbors = null;
++    }
 +    // PatatasLeaf end
 
-@@ StateHolder.setValueInternal(Property<T>, int, V) @@
-     private <T extends Comparable<T>, V extends T> S setValueInternal(Property<T> property, int propertyIndex, V value) {
-         int valueIndex = property.getInternalIndex(value);
-         if (valueIndex < 0) {
-             throw new IllegalArgumentException("Cannot set property " + property + " to " + value + " on " + this.owner + ", it is not an allowed value");
-+        // PatatasLeaf start - Ferrite FastMap
-+        } else if (this.patatasFastMap != null) {
-+            return this.patatasFastMap.neighbour(this.patatasIndex, propertyIndex, valueIndex);
-+        // PatatasLeaf end
-         } else {
-             return this.neighbors[propertyIndex][valueIndex]; // vanilla, exact line context-regen
-         }
-     }
+@@ StateHolder.setValueInternal neighbours return (context-regen) @@
+-            return this.neighbors[propertyIndex][valueIndex];
++            // PatatasLeaf - Ferrite FastMap
++            if (this.patatasFastMap != null) {
++                return this.patatasFastMap.neighbour(this.patatasIndex, propertyIndex, valueIndex);
++            }
++            return this.neighbors[propertyIndex][valueIndex];
++            // PatatasLeaf end
 
-@@ StateHolder.initializeNeighbors(S[][]) @@
-     void initializeNeighbors(S[][] neighbors) {
-+        // PatatasLeaf start - Ferrite FastMap: skip neighbour table
-+        // (that skip is the RAM saving) when FastMap will be wired by
-+        // StateDefinition; singleton states keep vanilla behaviour.
+@@ StateHolder.initializeNeighbors body start (context-regen) @@
++        // PatatasLeaf - Ferrite FastMap: skip neighbour table retention
 +        if (org.dreeam.leaf.ferrite.FastMapHooks.constructionEnabled()
 +                && !this.isSingletonState()) {
 +            return;
 +        }
 +        // PatatasLeaf end
-         this.neighbors = neighbors; // vanilla, exact line context-regen
-     }
-
 diff --git a/net/minecraft/world/level/block/state/StateDefinition.java b/net/minecraft/world/level/block/state/StateDefinition.java
 --- a/net/minecraft/world/level/block/state/StateDefinition.java
 +++ b/net/minecraft/world/level/block/state/StateDefinition.java
-@@ StateDefinition.createMultiPropertyStates / createSinglePropertyStates @@
-+    // PatatasLeaf start - Ferrite FastMap
-+    // Call INSTEAD of the vanilla neighbour-population forEach in
-+    // createMultiPropertyStates, and after ImmutableList build in
-+    // createSinglePropertyStates (FerriteCore 26.1 mixin points).
-+    // propertyKeys order = propertyIndex order in setValueInternal.
+@@ StateDefinition helper + patatasInitFastMap(patatasStates) before returns of createMultiPropertyStates/createSinglePropertyStates (context-regen) @@
++    // PatatasLeaf - Ferrite FastMap
++    // Called with the finished state collection from
++    // createMultiPropertyStates / createSinglePropertyStates
++    // (FerriteCore 26.1 mixin points). propertyKeys order =
++    // propertyIndex order in StateHolder.setValueInternal; the
++    // FastMap builder rejects duplicate/missing slots at boot, so a
++    // wrong order/index mapping fails loud, never silently in game.
 +    private static <O, S extends StateHolder<O, S>> void patatasInitFastMap(
 +            java.util.Collection<S> states) {
 +        if (!org.dreeam.leaf.ferrite.FastMapHooks.constructionEnabled()
@@ -654,7 +833,11 @@ diff --git a/net/minecraft/world/level/block/state/StateDefinition.java b/net/mi
 +            return; // vanilla neighbours already populated
 +        }
 +        S some = states.iterator().next();
-+        Property<?>[] keys = some.propertyKeys; // exact field context-regen
++        net.minecraft.world.level.block.state.properties.Property<?>[] keys =
++            some.patatasPropertyKeys();
++        if (keys.length == 0) {
++            return; // singleton: vanilla neighbours, never looked up
++        }
 +        int[] sizes = new int[keys.length];
 +        for (int p = 0; p < keys.length; p++) {
 +            sizes[p] = keys[p].getPossibleValues().size();
@@ -664,13 +847,17 @@ diff --git a/net/minecraft/world/level/block/state/StateDefinition.java b/net/mi
 +            (state, map, index) -> {
 +                state.patatasFastMap = map;
 +                state.patatasIndex = index;
++                state.patatasClearNeighbors();
 +            });
 +    }
 +
 +    @SuppressWarnings("unchecked")
 +    private static <O, S extends StateHolder<O, S>, T extends Comparable<T>>
-+    int patatasValueIndex(S state, Property<?> property) {
-+        Property<T> prop = (Property<T>) property;
++    int patatasValueIndex(
++            S state,
++            net.minecraft.world.level.block.state.properties.Property<?> property) {
++        net.minecraft.world.level.block.state.properties.Property<T> prop =
++            (net.minecraft.world.level.block.state.properties.Property<T>) property;
 +        return prop.getInternalIndex(state.getValue(prop));
 +    }
 +    // PatatasLeaf end

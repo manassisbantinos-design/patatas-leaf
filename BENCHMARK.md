@@ -20,8 +20,11 @@ Android OpenJDK 25): Done 81.9 s, TPS 20.0, idle Server RAM
 
 ## Pass criteria
 - No world/player data change (hash region files before/after
-  load-save round-trip), plugins load, TPS ≥ baseline −0.2,
-  idle RSS lower by ≥20 MB for Ferrite claim, boot not slower.
+  load-save round-trip), plugins load, TPS ≥ baseline −0.2
+  (valid TPS is ≤20, the tick-rate cap; >20 = wrong column/parse,
+  row invalid), idle RSS lower by ≥20 MB for Ferrite claim, boot
+  not slower by >5% (median; boot is timed in whole seconds, so a
+  strict not-slower gate would fail on rounding alone).
 - Any regression → flag off, stock Leaf/Java remain selectable.
 
 ## Runner script (2026-12-25)

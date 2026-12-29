@@ -49,14 +49,19 @@ public final class LeakGuardWiring {
     private static volatile long soakStartMillis = 0;
 
     /** Record post-warm-up baseline once; returns suspect verdict. */
+    /** Drop the soak baseline (toggle/reset); next sample re-baselines. */
+    public static void resetSoakBaseline() {
+        soakStartMb = -1; soakStartMillis = 0;
+    }
+
     public static boolean sampleSoak(long usedMb, long nowMillis) {
-        if (!LeakGuardConfig.enabled()) return false;
+        if (!LeakGuardConfig.enabled()) { resetSoakBaseline(); return false; }
         if (soakStartMb < 0) { soakStartMb = usedMb; soakStartMillis = nowMillis; return false; }
         double hours = (nowMillis - soakStartMillis) / 3_600_000.0;
         return LeakGuardConfig.leakSuspect(soakStartMb, usedMb, hours);
     }
 
     public static void resetForTests() {
-        CLEAR_HOOKS.clear(); soakStartMb = -1; soakStartMillis = 0;
+        CLEAR_HOOKS.clear(); resetSoakBaseline();
     }
 }

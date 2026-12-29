@@ -252,34 +252,52 @@ def edit_holder(src: str) -> str:
             # Body, not just the method name: an emptied clear leaves
             # the neighbour table retained (the RAM this hook saves).
             "this.neighbors = null;",
-            # Null-check, not just the lookup: unconditional FastMap
-            # branch NPEs flag-off / singleton (patatasFastMap null).
-            "if (this.patatasFastMap != null) {",
-            # return + ';' included: a bare neighbour(...) statement
-            # discards the result and falls through to the cleared
-            # vanilla table (null) while 'engaged' still logs.
-            "return this.patatasFastMap.neighbour(this.patatasIndex, "
-            "propertyIndex, valueIndex);",
-            # Vanilla fallback is the flag-off/singleton path.
-            "return this.neighbors[propertyIndex][valueIndex];",
-            # Positive gate, exact: '!constructionEnabled()' would
-            # skip neighbours flag-OFF (null table + null FastMap).
+            # Null-check contiguous with its FastMap return and the
+            # vanilla fallback, exact: unconditional FastMap branch
+            # NPEs flag-off / singleton (patatasFastMap null), a
+            # bare neighbour(...) statement discards the result and
+            # falls through to the cleared vanilla table (null)
+            # while 'engaged' still logs, and separate fragments
+            # passed the two returns swapped -- flag-ON returns the
+            # cleared table, flag-OFF dereferences the null FastMap.
+            "if (this.patatasFastMap != null) {\n"
+            "                return this.patatasFastMap.neighbour"
+            "(this.patatasIndex, propertyIndex, valueIndex);\n"
+            "            }\n"
+            "            return this.neighbors[propertyIndex]"
+            "[valueIndex];",
+            # Positive gate contiguous with its skip return, exact:
+            # '!constructionEnabled()' would skip neighbours flag-OFF
+            # (null table + null FastMap), and separate fragments
+            # passed an emptied gate ('&& false') with the skip
+            # fragment carried by a second unconditional condition
+            # -- same flag-OFF skip. Skip must return, not just test.
             "if (org.dreeam.leaf.ferrite.FastMapHooks"
-            ".constructionEnabled()",
-            # Skip block must actually return, not just test.
-            "&& !this.isSingletonState()) {\n            return;",
+            ".constructionEnabled()\n"
+            "                && !this.isSingletonState()) {\n"
+            "            return;",
         ], "StateHolder")
         verify_in_method(src, "setValueInternal", [
-            "if (this.patatasFastMap != null) {",
-            "return this.patatasFastMap.neighbour(this.patatasIndex, "
-            "propertyIndex, valueIndex);",
-            "return this.neighbors[propertyIndex][valueIndex];",
+            "if (this.patatasFastMap != null) {\n"
+            "                return this.patatasFastMap.neighbour"
+            "(this.patatasIndex, propertyIndex, valueIndex);\n"
+            "            }\n"
+            "            return this.neighbors[propertyIndex]"
+            "[valueIndex];",
         ], "StateHolder")
         verify_in_method(src, "initializeNeighbors", [
             "if (org.dreeam.leaf.ferrite.FastMapHooks"
-            ".constructionEnabled()",
-            "&& !this.isSingletonState()) {\n            return;",
+            ".constructionEnabled()\n"
+            "                && !this.isSingletonState()) {\n"
+            "            return;",
         ], "StateHolder")
+        # Accessor bodies scoped: file-wide fragments passed with
+        # each body moved to a dead method -- keys=null (NPE
+        # flag-ON) or neighbours never cleared (RAM saving lost).
+        verify_in_method(src, "patatasPropertyKeys",
+                         ["return this.propertyKeys;"], "StateHolder")
+        verify_in_method(src, "patatasClearNeighbors",
+                         ["this.neighbors = null;"], "StateHolder")
         verify_reachable(src, ["setValueInternal", "initializeNeighbors",
                                "patatasPropertyKeys",
                                "patatasClearNeighbors"], "StateHolder")
@@ -413,14 +431,24 @@ def edit_definition(src: str) -> str:
             # FastMap flag-OFF (noteEngagement stays silent off, so
             # ferrite-ab.sh marks an on-wired OFF run valid = invalid
             # A/B) and returns early flag-ON over skipped neighbours.
+            # Gate contiguous with its return: separate fragments
+            # passed a gate whose block was emptied, with the
+            # '|| states.isEmpty()) { return;' fragment carried by
+            # a second post-initialize condition -- flag-OFF still
+            # wires FastMap (same silent invalid A/B as negation).
+            # Keys test likewise contiguous with its return below.
             "if (!org.dreeam.leaf.ferrite.FastMapHooks"
-            ".constructionEnabled()",
-            # Early returns included: gate test without its return
-            # wires FastMap flag-OFF (same silent invalid A/B as
-            # gate-negation); keys test without its return wires
-            # and clears singletons instead of leaving vanilla.
-            "|| states.isEmpty()) {\n            return;",
-            "some.patatasPropertyKeys()",
+            ".constructionEnabled()\n"
+            "                || states.isEmpty()) {\n"
+            "            return;",
+            # Keys assignment contiguous with its call, exact: a
+            # bare-call fragment passed keys=new Property<?>[0]
+            # with the real keys discarded -- helper takes the
+            # singleton early-return, FastMap never wired, yet
+            # neighbours were skipped flag-ON (null-table NPE).
+            "net.minecraft.world.level.block.state.properties"
+            ".Property<?>[] keys =\n"
+            "            some.patatasPropertyKeys();",
             "if (keys.length == 0) {\n            return;",
             "sizes[p] = keys[p].getPossibleValues().size();",
             "org.dreeam.leaf.ferrite.FastMapHooks.initialize(states, sizes,",
@@ -466,6 +494,45 @@ def edit_definition(src: str) -> str:
             "patatasInitFastMap(patatasStates);",
             "return patatasStates;",
         ], "StateDefinition")
+        # Helper body scoped: file-wide presence passed with the
+        # setter lambda emptied and its assignments moved to a dead
+        # method (initialize still logs 'engaged', neighbours stay
+        # skipped, patatasFastMap null -> NPE on first with()).
+        # Assignments using state/map/index only compile inside the
+        # lambda, so scoping them to patatasInitFastMap suffices.
+        verify_in_method(src, "patatasInitFastMap", [
+            "if (!org.dreeam.leaf.ferrite.FastMapHooks"
+            ".constructionEnabled()\n"
+            "                || states.isEmpty()) {\n"
+            "            return;",
+            "net.minecraft.world.level.block.state.properties"
+            ".Property<?>[] keys =\n"
+            "            some.patatasPropertyKeys();",
+            "if (keys.length == 0) {\n            return;",
+            "sizes[p] = keys[p].getPossibleValues().size();",
+            "org.dreeam.leaf.ferrite.FastMapHooks.initialize(states, sizes,",
+            "(state, p) -> patatasValueIndex(state, keys[p])",
+            "state.patatasFastMap = map;",
+            "state.patatasIndex = index;",
+            "state.patatasClearNeighbors();",
+        ], "StateDefinition")
+        # Gate must precede initialize inside the helper:
+        # FastMapHooks.initialize does not gate itself (only
+        # noteEngagement does), so a gate moved after the call
+        # wires FastMap flag-OFF with no log = silently invalid A/B.
+        code = strip_noncode(src)
+        span = method_span(code, "patatasInitFastMap")
+        body = code[span[0]:span[1]] if span else ""
+        gate_at = body.find("if (!org.dreeam.leaf.ferrite.FastMapHooks"
+                            ".constructionEnabled()")
+        init_at = body.find("org.dreeam.leaf.ferrite.FastMapHooks"
+                            ".initialize(states, sizes,")
+        if gate_at < 0 or init_at < 0 or gate_at > init_at:
+            raise Drift(
+                "StateDefinition.patatasInitFastMap: marker present "
+                "but hook incomplete, construction gate does not "
+                "precede FastMapHooks.initialize; restore generated "
+                "sources (applyAllPatches) and rerun")
         verify_reachable(src, ["createMultiPropertyStates",
                                "createSinglePropertyStates",
                                "patatasInitFastMap", "patatasValueIndex"],

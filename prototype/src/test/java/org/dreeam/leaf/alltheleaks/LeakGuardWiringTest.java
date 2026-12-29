@@ -29,6 +29,15 @@ public final class LeakGuardWiringTest {
         LeakGuardWiring.resetForTests();
         LeakGuardWiring.sampleSoak(335, 0);
         if (LeakGuardWiring.sampleSoak(360, 24L * 3_600_000)) throw new AssertionError("stable");
+        // toggle off->on restarts soak: growth while off must not be
+        // blamed on the old baseline (335@0h -> 500@24h would read
+        // 6.9MB/h suspect); first sample after re-enable re-baselines
+        LeakGuardWiring.resetForTests();
+        LeakGuardWiring.sampleSoak(335, 0);
+        LeakGuardConfig.setEnabled(false);
+        LeakGuardConfig.setEnabled(true);
+        if (LeakGuardWiring.sampleSoak(500, 24L * 3_600_000)) throw new AssertionError("stale baseline after toggle");
+        if (!LeakGuardWiring.sampleSoak(700, 48L * 3_600_000)) throw new AssertionError("suspect vs new baseline");
         LeakGuardConfig.resetForTests(); LeakGuardWiring.resetForTests();
         System.out.println("LeakGuardWiringTest OK");
     }

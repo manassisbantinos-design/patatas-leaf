@@ -1,6 +1,10 @@
 // Patatas Leaf prototype — ThreadTweak Android thread priorities.
-// Pure plan + best-effort applier. NOT wired into Leaf executors yet,
-// default off (integration/ThreadTweak.androidPriorities=false).
+// Pure plan + best-effort applier. javaPriority(BACKGROUND) IS wired
+// in CI by scripts/apply-core-wiring.py into the Folia async executor
+// (ExecutorFactory), gated on ThreadTweak.enabled &&
+// androidPriorities, both default false (stock NORM_PRIORITY - 1).
+// The nice-value applier (applyToCurrentThread/factory/affinityMask)
+// has NO production caller yet. No gain proven.
 //
 // Why: on a phone the main tick thread fights chunk/worldgen workers
 // for the same 8 cores (Kirin 710: 4xA73 + 4xA53). Java

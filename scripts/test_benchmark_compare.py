@@ -18,14 +18,15 @@ ENGAGED = ("[PatatasLeaf] Ferrite FastMap engaged: first FastMap-backed "
            "state holder wired (states=1234, construction gate on)")
 OFF = "[PatatasLeaf] Ferrite FastMap off"
 FIELDS = ["flag", "run", "world", "seed", "boot_seconds",
-          "idle_rss_kb", "tps", "engage_log"]
+          "idle_rss_kb", "tps", "engage_log", "state_wiring"]
 
 
 def row(flag, **over):
     r = {"flag": flag, "run": 1, "world": "world-copy-a",
          "seed": "424242", "boot_seconds": 30,
          "idle_rss_kb": 614400 if flag == "false" else 512000,
-         "tps": "20.0", "engage_log": OFF if flag == "false" else ENGAGED}
+         "tps": "20.0", "engage_log": OFF if flag == "false" else ENGAGED,
+         "state_wiring": OFF if flag == "false" else ENGAGED}
     r.update(over)
     return r
 
@@ -88,6 +89,46 @@ CASES = [
      [row("false"), row("true", tps="19.7")], 1, "FAIL"),
     ("tps on drop exactly 0.2 (19.8 vs 20.0) -> PASS",
      [row("false"), row("true", tps="19.8")], 0, "PASS"),
+    # Real emitter line carries a [HH:MM:SS] timestamp: the TPS value
+    # is after the LAST colon. Splitting on the first colon parsed
+    # the minute (13) as TPS on both sides, hiding a real collapse.
+    ("timestamped tps line collapse 10.0 vs 20.0 -> FAIL",
+     [row("false", tps="[19:13:43 INFO]: TPS from last 5s; 1m; 5m; "
+                       "15m: 20.0; 20.0; 20.0; 20.0"),
+      row("true", tps="[19:13:55 INFO]: TPS from last 5s; 1m; 5m; "
+                      "15m: 10.0; 10.0; 10.0; 10.0")], 1, "FAIL"),
+    # Contradictory engage proof (stale/concatenated log) is not proof:
+    # an on row containing BOTH phrases, or state_wiring disagreeing
+    # with engage_log, must not PASS.
+    ("flag-on engage_log has off+engaged -> INCOMPLETE",
+     [row("false"),
+      row("true", engage_log=OFF + " " + ENGAGED)], 2, "INCOMPLETE"),
+    ("flag-on state_wiring off vs engage_log engaged -> INCOMPLETE",
+     [row("false"), row("true", state_wiring=OFF)], 2, "INCOMPLETE"),
+    ("flag-off state_wiring engaged vs engage_log off -> INCOMPLETE",
+     [row("false", state_wiring=ENGAGED), row("true")], 2, "INCOMPLETE"),
+    # TPS is capped at the 20 tick rate: >20 is a wrong column/parse
+    # (MSPT, percent, ...), not a perfect score. Finite-only checking
+    # let tps on=200 PASS the >= baseline-0.2 gate trivially.
+    ("tps on=200 (>20 cap) -> INCOMPLETE, no fake PASS",
+     [row("false"), row("true", tps="200.0")], 2, "INCOMPLETE"),
+    ("tps off=200 (>20 cap) -> INCOMPLETE, not a fake baseline",
+     [row("false", tps="200.0"), row("true")], 2, "INCOMPLETE"),
+    ("tps raw line 200.0 (>20 cap) -> INCOMPLETE",
+     [row("false"),
+      row("true", tps="TPS from last 1m, 5m, 15m: 200.0, 20.0, 20.0")],
+     2, "INCOMPLETE"),
+    # Boot gate is the documented +5% tolerance (integer-second boot
+    # timing), not strict not-slower: lock both sides of the boundary.
+    ("boot on +5% exactly (31.5 vs 30) -> PASS",
+     [row("false"), row("true", boot_seconds=31.5)], 0, "PASS"),
+    ("boot on >+5% (31.6 vs 30) -> FAIL",
+     [row("false"), row("true", boot_seconds=31.6)], 1, "FAIL"),
+    ("timestamped tps line 19.8 vs 20.0 -> PASS",
+     [row("false", tps="[19:13:43 INFO]: TPS from last 5s; 1m; 5m; "
+                       "15m: 20.0; 20.0; 20.0; 20.0"),
+      row("true", tps="[19:14:55 INFO]: TPS from last 5s; 1m; 5m; "
+                      "15m: 19.8; 19.8; 19.8; 19.8")], 0, "PASS"),
 ]
 
 

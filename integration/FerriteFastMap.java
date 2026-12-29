@@ -24,7 +24,7 @@ public class FerriteFastMap extends ConfigModules {
         config.addCommentRegionBased(getBasePath(), """
                 FerriteCore FastMap blockstate neighbours (Patatas Leaf).
                 One flat array per block instead of a neighbour table per
-                state. Saves idle RAM. Default off until A/B benchmarked.""",
+                state. Aims to save idle RAM (unproven until A/B). Default off until A/B benchmarked.""",
             """
                 FerriteCore FastMap 方块状态邻居表 (Patatas Leaf).
                 默认关闭，基准测试通过后再开启.""");

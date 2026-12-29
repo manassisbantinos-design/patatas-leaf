@@ -12,6 +12,11 @@ extra unconditional / if(true) early return making hook fragments
 unreachable -> exit 2; legit conditional guard still passes.
 Creation-path temp/return drift (empty collection assigned to
 patatasStates, or return null after init) -> exit 2.
+Helper-scoping drift (setter lambda emptied with assignments moved
+to a dead method; construction gate moved after initialize;
+gate block emptied with return fragment on a later condition) -> exit 2.
+Holder accessor bodies moved to dead methods -> exit 2.
+Helper keys assignment unbound from patatasPropertyKeys() -> exit 2.
 """
 import pathlib
 import subprocess
@@ -283,6 +288,195 @@ def main():
             assert "hook incomplete" in r.stderr, r.stderr
             definition.write_text(good_def)
 
+        # Helper-scoping drift: every fragment survives file-wide,
+        # but (a) the setter lambda passed to initialize is emptied
+        # and its assignments moved to a dead method -- initialize
+        # still logs 'engaged', neighbours stay skipped, and
+        # patatasFastMap stays null (NPE on first with()); or
+        # (b) the construction gate is moved after the initialize
+        # call -- FastMapHooks.initialize does not gate itself
+        # (only noteEngagement does), so flag-OFF boots wire
+        # FastMap silently and the A/B is invalid. Only a
+        # patatasInitFastMap-scoped check + gate-before-initialize
+        # order check can catch these.
+        setter = ("(state, map, index) -> {\n"
+                  "                state.patatasFastMap = map;\n"
+                  "                state.patatasIndex = index;\n"
+                  "                state.patatasClearNeighbors();\n"
+                  "            }")
+        assert setter in good_def
+        broken = good_def.replace(
+            setter, "(state, map, index) -> {}", 1)
+        broken = broken.replace(
+            "    // PatatasLeaf end\n}",
+            "    private static <O, S extends StateHolder<O, S>> void "
+            "patatasDeadSetter(S state,\n"
+            "            org.dreeam.leaf.ferrite.FastMap<S> map, "
+            "int index) {\n"
+            "        state.patatasFastMap = map;\n"
+            "        state.patatasIndex = index;\n"
+            "        state.patatasClearNeighbors();\n"
+            "    }\n"
+            "    // PatatasLeaf end\n}", 1)
+        assert broken != good_def
+        definition.write_text(broken)
+        r = run(root)
+        assert r.returncode == 2, \
+            f"dead-setter drift must fail loud: {r.stdout}"
+        assert "hook incomplete" in r.stderr, r.stderr
+        definition.write_text(good_def)
+
+        gate = ("        if (!org.dreeam.leaf.ferrite.FastMapHooks"
+                ".constructionEnabled()\n"
+                "                || states.isEmpty()) {\n"
+                "            return; // vanilla neighbours already "
+                "populated\n"
+                "        }\n")
+        assert gate in good_def
+        broken = good_def.replace(gate, "", 1)
+        broken = broken.replace(
+            "            });\n    }\n",
+            "            });\n" + gate + "    }\n", 1)
+        assert broken != good_def
+        definition.write_text(broken)
+        r = run(root)
+        assert r.returncode == 2, \
+            f"gate-after-initialize drift must fail loud: {r.stdout}"
+        assert "hook incomplete" in r.stderr, r.stderr
+        definition.write_text(good_def)
+
+        # (c) gate stays before initialize but its block is emptied;
+        # the exact '|| states.isEmpty()) { return;' fragment is
+        # carried by a second, post-initialize condition. Separate
+        # gate/return fragments + order check passed this, yet
+        # flag-OFF still wires FastMap (invalid A/B). Only a
+        # contiguous gate-with-its-return fragment catches it.
+        broken = good_def.replace(
+            "|| states.isEmpty()) {\n"
+            "            return; // vanilla neighbours already "
+            "populated\n        }",
+            "|| states.isEmpty()) {\n        }", 1)
+        broken = broken.replace(
+            "            });\n    }\n",
+            "            });\n"
+            "        if (states == null || states.isEmpty()) {\n"
+            "            return;\n        }\n    }\n", 1)
+        assert broken != good_def
+        definition.write_text(broken)
+        r = run(root)
+        assert r.returncode == 2, \
+            f"gate-return-unbound drift must fail loud: {r.stdout}"
+        assert "hook incomplete" in r.stderr, r.stderr
+        definition.write_text(good_def)
+
+        # (d) same unbound-gate shape in StateHolder: gate block
+        # emptied ('&& false'), skip fragment carried by a second
+        # unconditional-on-singleton condition. Separate gate/skip
+        # fragments passed this, yet flag-OFF non-singletons skip
+        # neighbour population with patatasFastMap null (NPE on
+        # with()). Only a contiguous gate-with-its-return fragment
+        # catches it.
+        broken = good_holder.replace(
+            "if (org.dreeam.leaf.ferrite.FastMapHooks"
+            ".constructionEnabled()\n"
+            "                && !this.isSingletonState()) {\n"
+            "            return;\n        }",
+            "if (org.dreeam.leaf.ferrite.FastMapHooks"
+            ".constructionEnabled()\n"
+            "                && false) {\n        }\n"
+            "        if (true\n"
+            "                && !this.isSingletonState()) {\n"
+            "            return;\n        }", 1)
+        assert broken != good_holder
+        holder.write_text(broken)
+        r = run(root)
+        assert r.returncode == 2, \
+            f"holder gate-return-unbound drift must fail loud: {r.stdout}"
+        assert "hook incomplete" in r.stderr, r.stderr
+        holder.write_text(good_holder)
+
+        # (e) same unbound-gate shape in the lookup: null-check,
+        # FastMap return and vanilla fallback are separate
+        # fragments, so swapping the two returns passes -- flag-ON
+        # returns the cleared vanilla table (null) and
+        # flag-OFF/singleton dereferences the null FastMap. Only
+        # a contiguous null-check-with-its-return fragment
+        # catches it.
+        broken = good_holder.replace(
+            "if (this.patatasFastMap != null) {\n"
+            "                return this.patatasFastMap.neighbour"
+            "(this.patatasIndex, propertyIndex, valueIndex);\n"
+            "            }\n"
+            "            return this.neighbors[propertyIndex]"
+            "[valueIndex];",
+            "if (this.patatasFastMap != null) {\n"
+            "                return this.neighbors[propertyIndex]"
+            "[valueIndex];\n"
+            "            }\n"
+            "            return this.patatasFastMap.neighbour"
+            "(this.patatasIndex, propertyIndex, valueIndex);", 1)
+        assert broken != good_holder
+        holder.write_text(broken)
+        r = run(root)
+        assert r.returncode == 2, \
+            f"lookup nullcheck-unbound drift must fail loud: {r.stdout}"
+        assert "hook incomplete" in r.stderr, r.stderr
+        holder.write_text(good_holder)
+
+        # (f) holder accessors unscoped: 'return this.propertyKeys;'
+        # and 'this.neighbors = null;' are file-wide fragments, so
+        # moving each body to a dead method passes -- helper gets
+        # keys=null (NPE flag-ON) or neighbours are never cleared
+        # (RAM saving silently lost while 'engaged' logs). Only
+        # scoping each body to its accessor catches it.
+        for old, new in [
+                ("    net.minecraft.world.level.block.state.properties"
+                 ".Property<?>[] patatasPropertyKeys() {\n"
+                 "        return this.propertyKeys;\n    }",
+                 "    net.minecraft.world.level.block.state.properties"
+                 ".Property<?>[] patatasPropertyKeys() {\n"
+                 "        return null;\n    }\n"
+                 "    net.minecraft.world.level.block.state.properties"
+                 ".Property<?>[] patatasDeadKeys() {\n"
+                 "        return this.propertyKeys;\n    }"),
+                ("    void patatasClearNeighbors() {\n"
+                 "        this.neighbors = null;\n    }",
+                 "    void patatasClearNeighbors() {\n    }\n"
+                 "    void patatasDeadClear() {\n"
+                 "        this.neighbors = null;\n    }")]:
+            broken = good_holder.replace(old, new, 1)
+            assert broken != good_holder, old
+            holder.write_text(broken)
+            r = run(root)
+            assert r.returncode == 2, \
+                f"holder accessor-unscoped drift must fail loud: {r.stdout}"
+            assert "hook incomplete" in r.stderr, r.stderr
+            holder.write_text(good_holder)
+
+        # (g) helper keys assignment unbound: only the bare call
+        # 'some.patatasPropertyKeys()' is a fragment, so assigning
+        # an empty array to keys and discarding the real keys
+        # passes -- helper takes the singleton early-return,
+        # FastMap is never wired, yet neighbours were skipped
+        # flag-ON, so lookup falls through to the null vanilla
+        # table (NPE on with()). Only a contiguous
+        # assignment-with-its-call fragment catches it.
+        broken = good_def.replace(
+            "net.minecraft.world.level.block.state.properties"
+            ".Property<?>[] keys =\n"
+            "            some.patatasPropertyKeys();",
+            "net.minecraft.world.level.block.state.properties"
+            ".Property<?>[] keys = new net.minecraft.world.level"
+            ".block.state.properties.Property<?>[0];\n"
+            "            some.patatasPropertyKeys();", 1)
+        assert broken != good_def
+        definition.write_text(broken)
+        r = run(root)
+        assert r.returncode == 2, \
+            f"keys-assignment-unbound drift must fail loud: {r.stdout}"
+        assert "hook incomplete" in r.stderr, r.stderr
+        definition.write_text(good_def)
+
         # Control / residual: a legit-looking conditional guard
         # must NOT false-positive. A semantic early return like
         # this (or if (patatasFastMap == null) return;) cannot be
@@ -308,7 +502,10 @@ def main():
           "partial-setter/nullcheck/clear/index-decl/both-in-multi/"
           "gate-negation/return-strip/fallback/skip-return/sizes/"
           "valueindex/helper-returns/commented-out/early-return-"
-          "unreachable/creation-temp-return/conditional-guard-ok")
+          "unreachable/creation-temp-return/helper-scope-gate-order/"
+          "gate-return-bind/holder-gate-bind/lookup-bind/"
+          "holder-accessor-scope/keys-assign-bind/"
+          "conditional-guard-ok")
     return 0
 
 

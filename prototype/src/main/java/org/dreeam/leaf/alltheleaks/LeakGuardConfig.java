@@ -2,7 +2,10 @@
 // subset only. Mod/Forge-specific fixes are n/a on Leaf (no Forge
 // mods). Portable ideas: bounded caches, clear on world unload/stop,
 // soak leak-slope detection. Pure policy, unit-tested, default off =
-// stock Leaf. Not wired into Leaf caches yet; 24h soak gates wiring.
+// stock Leaf. PARTIALLY wired in CI (scripts/apply-core-wiring.py):
+// enabled=true only caps the NodeEvaluatorCache return pool via
+// LeakGuardWiring.keepPooled. Clear-on-unload + soak detection have
+// no production caller yet (prototype+tests only); 24h soak gates them.
 package org.dreeam.leaf.alltheleaks;
 
 public final class LeakGuardConfig {
@@ -17,7 +20,10 @@ public final class LeakGuardConfig {
     private LeakGuardConfig() {}
     public static boolean enabled() { return enabled; }
     public static void setEnabled(boolean v) {
-        enabled = v;
+        // A toggle restarts the soak window: keeping the old baseline
+        // across off->on would blame heap growth that happened while
+        // the guard was off (false leak suspect after config reload).
+        if (v != enabled) { enabled = v; LeakGuardWiring.resetSoakBaseline(); }
         System.out.println("[PatatasLeaf] AllTheLeaks guard " + (v ? "on" : "off")
             + " (" + KEY + "=" + v + ")");
     }

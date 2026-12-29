@@ -149,9 +149,24 @@ public final class FastMapHooks {
      * Gate construction on a system property (set by PatatasMC app /
      * start script from the same config value); FerriteConfig flag
      * remains the runtime/logged state. Default off = vanilla.
+     *
+     * <p>The property is parsed with the same tokens as the config
+     * value ({@link FerriteConfig#parseOrDefault}): Boolean.getBoolean
+     * only accepts "true", so a start script forwarding a config
+     * value of yes/on/1 would silently construct vanilla neighbours
+     * while the config log said on, invalidating the A/B. A present
+     * property decides alone, so an explicit
+     * {@code -Dpatatas.ferrite-fastmap=false} is a hard rollback
+     * override even if the config flag was already set; an absent or
+     * unparseable property falls back to the config flag (default
+     * off, the safe direction).
      */
     public static boolean constructionEnabled() {
-        return Boolean.getBoolean("patatas.ferrite-fastmap")
-            || FerriteConfig.fastMapEnabled();
+        String property = System.getProperty("patatas.ferrite-fastmap");
+        if (property == null) {
+            return FerriteConfig.fastMapEnabled();
+        }
+        return FerriteConfig.parseOrDefault(
+            property, FerriteConfig.fastMapEnabled());
     }
 }

@@ -70,6 +70,11 @@ the existing A/B + soak gates.
 ### INFO / positives
 - All boost configs DEFAULT_ENABLED=false; Ferrite needs both
   -D flag and config true to engage (verified CI #19 boot).
+  Guard hardened 2026-12-26 (check-compat-defaults.py): it only
+  checked the declaration, so a later unconditional `enabled =
+  true;` / `set*Enabled(true)` passed unseen (fixture-proved);
+  now scans comment/string-stripped code for any force-on, and
+  patch `--- a/` targets too (API-file deletion via +++ /dev/null).
 - No hardcoded credentials/tokens/keys found in scope.
 - No new sockets/ports; Krypton is outbound-flush only, Geyser UDP
   untouched.

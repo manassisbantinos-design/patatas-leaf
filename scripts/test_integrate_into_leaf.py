@@ -129,6 +129,18 @@ with tempfile.TemporaryDirectory() as tmp:
          "setEnabled(!false) must fail"),
         ('simulationGovernor = config.getBoolean("x", simulationGovernor);\n',
          False, "typed getBoolean for sub-flag must pass"),
+        ('enabled = !Boolean.FALSE;\n', True,
+         "!Boolean.FALSE force-on must fail"),
+        ('setBoostEnabled(Boolean.TRUE);\n', True,
+         "setEnabled(Boolean.TRUE) must fail"),
+        ('enabled = Boolean.valueOf("true");\n', True,
+         'valueOf("true") literal force-on must fail'),
+        ('String u = "https://x"; enabled = Boolean.parseBoolean("true");\n',
+         True, "'//' in string hides literal-parse force-on"),
+        ('// enabled = Boolean.valueOf("true")\n', False,
+         "comment mention of literal parse must not trip guard"),
+        ('enabled = Boolean.parseBoolean(configValue);\n', False,
+         "strict parse of config value must pass"),
     ):
         victim.write_text(clean + plant)
         r = guard_rc()

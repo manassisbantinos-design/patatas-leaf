@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 fail = []
 
 
-def strip_noncode(text):
+def strip_noncode(text, keep_strings=False):
     """Blank comments, text blocks and string/char literals.
 
     Config comments legitimately say 'enabled=true is a no-op'; only
@@ -54,7 +54,8 @@ def strip_noncode(text):
             while j < n and text[j] != quote and text[j] != "\n":
                 j += 2 if text[j] == "\\" else 1
             j = min(j + 1, n)
-            out[i:j] = " " * (j - i)
+            if not keep_strings:
+                out[i:j] = " " * (j - i)
             i = j
         else:
             i += 1
@@ -72,9 +73,20 @@ _BOOST_FLAGS = (r"(?:enabled|DEFAULT_ENABLED|androidPriorities|"
                 r"simulationGovernor|sendThrottle|autosaveStagger|"
                 r"thermalShed)")
 FORCE_ON = re.compile(
-    rf"\b{_BOOST_FLAGS}\s*\|?=\s*(?:true|Boolean\.TRUE|!\s*false)\b"
+    rf"\b{_BOOST_FLAGS}\s*\|?=\s*(?:true|Boolean\.TRUE|!\s*false"
+    rf"|!\s*Boolean\.FALSE)\b"
     rf"|\b{_BOOST_FLAGS}\s*=\s*[^;]*\|\|\s*true\b"
-    r"|\bset\w*Enabled\s*\(\s*(?:true|!\s*false)\s*\)")
+    r"|\bset\w*Enabled\s*\(\s*(?:true|Boolean\.TRUE|!\s*false"
+    r"|!\s*Boolean\.FALSE)\s*\)")
+# Literal-true strict parse is still a force-on: Boolean.valueOf("true")
+# / parseBoolean("true") never reads config. Checked on RAW text because
+# strip_noncode blanks the string literal that proves it; valueOf(someVar)
+# / parseBoolean(configString) stay allowed (strict token parse).
+FORCE_ON_LITERAL_PARSE = re.compile(
+    rf"\b{_BOOST_FLAGS}\s*\|?=\s*Boolean\.(?:valueOf|parseBoolean)"
+    r"\s*\(\s*\"true\"\s*\)"
+    r"|\bset\w*Enabled\s*\(\s*Boolean\.(?:valueOf|parseBoolean)"
+    r"\s*\(\s*\"true\"\s*\)\s*\)")
 
 # Ambiguous string-boolean coercion: deriving a boost flag from a
 # string's presence/non-emptiness (or Boolean.getBoolean, which reads
@@ -99,7 +111,7 @@ for f in integration:
     if "public static boolean enabled = false;" not in text:
         fail.append(f"{f.name}: missing 'enabled = false' default")
     code = strip_noncode(text)
-    if FORCE_ON.search(code):
+    if FORCE_ON.search(code) or FORCE_ON_LITERAL_PARSE.search(strip_noncode(text, keep_strings=True)):
         fail.append(f"{f.name}: force-on assignment in code")
     if AMBIGUOUS_COERCION.search(code):
         fail.append(f"{f.name}: ambiguous string-boolean coercion "
@@ -113,8 +125,9 @@ defaults = [p for p in proto_main.rglob("*.java")
 if len(defaults) < 8:
     fail.append(f"prototype DEFAULT_ENABLED=false files: {len(defaults)} < 8")
 for p in proto_main.rglob("*.java"):
-    code = strip_noncode(p.read_text())
-    if FORCE_ON.search(code):
+    raw = p.read_text()
+    code = strip_noncode(raw)
+    if FORCE_ON.search(code) or FORCE_ON_LITERAL_PARSE.search(strip_noncode(raw, keep_strings=True)):
         fail.append(f"{p.relative_to(ROOT)}: force-on assignment in code")
     if AMBIGUOUS_COERCION.search(code):
         fail.append(f"{p.relative_to(ROOT)}: ambiguous string-boolean "

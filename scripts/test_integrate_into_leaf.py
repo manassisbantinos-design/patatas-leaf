@@ -28,6 +28,9 @@ with tempfile.TemporaryDirectory() as tmp:
     leaf = pathlib.Path(tmp) / "leaf"
     opt = leaf / "leaf-server/src/main/java/org/dreeam/leaf/config/modules/opt"
     opt.mkdir(parents=True)
+    # Old config API marker (26.1.2 and older).
+    (leaf / "leaf-server/src/main/java/org/dreeam/leaf/config"
+     / "ConfigModules.java").write_text("// old API\n")
     for run in (1, 2):  # second run = idempotence
         r = subprocess.run(
             ["bash", str(ROOT / "scripts/integrate-into-leaf.sh"), str(leaf)],
@@ -58,6 +61,35 @@ with tempfile.TemporaryDirectory() as tmp:
     text = (opt / "ChunkPolicies.java").read_text()
     check("public static boolean enabled = false;" in text,
           "ChunkPolicies master default off")
+
+    # New config API tree (Leaf 26.2+, CI #69): ConfigModule marker
+    # must select integration-new, never the old ConfigModules set.
+    leaf2 = pathlib.Path(tmp) / "leaf2"
+    opt2 = leaf2 / "leaf-server/src/main/java/org/dreeam/leaf/config/modules/opt"
+    opt2.mkdir(parents=True)
+    (leaf2 / "leaf-server/src/main/java/org/dreeam/leaf/config"
+     / "ConfigModule.java").write_text("// new API\n")
+    r = subprocess.run(
+        ["bash", str(ROOT / "scripts/integrate-into-leaf.sh"), str(leaf2)],
+        capture_output=True, text=True)
+    check(r.returncode == 0, f"new-API run exit {r.returncode}: {r.stderr}")
+    check("config API: integration-new" in r.stdout,
+          f"new-API selection logged: {r.stdout}")
+    for src in sorted((ROOT / "integration-new").glob("*.java")):
+        dst = opt2 / src.name
+        check(dst.is_file() and dst.read_bytes() == src.read_bytes(),
+              f"new-API module copied {src.name}")
+        check("ConfigModules" not in dst.read_text().replace(
+            "old ConfigModules API", ""),
+              f"new-API module {src.name} must not use old API")
+    # Unknown API (neither marker) must fail loud, not guess.
+    leaf3 = pathlib.Path(tmp) / "leaf3"
+    (leaf3 / "leaf-server/src/main/java/org/dreeam/leaf/config/modules/opt"
+     ).mkdir(parents=True)
+    r = subprocess.run(
+        ["bash", str(ROOT / "scripts/integrate-into-leaf.sh"), str(leaf3)],
+        capture_output=True, text=True)
+    check(r.returncode != 0, "unknown config API must fail")
 
     # Bad target must fail loud, not half-copy.
     r = subprocess.run(

@@ -196,7 +196,17 @@ AMBIGUOUS_TRUTHY = re.compile(
 integration = sorted((ROOT / "integration").glob("*.java"))
 if len(integration) != 10:
     fail.append(f"integration modules: {len(integration)} != 10")
-for f in integration:
+# New config API set (Leaf 26.2+, CI #69): same 10 modules, same
+# default-off rules. Optional dir so the fake-tree regression in
+# test_integrate_into_leaf.py (old set only) still runs; the real
+# repo must carry both sets, checked by name parity below.
+integration_new = sorted((ROOT / "integration-new").glob("*.java")) \
+    if (ROOT / "integration-new").is_dir() else []
+if integration_new and [f.name for f in integration_new] != \
+        [f.name for f in integration]:
+    fail.append("integration-new module names != integration names")
+integration_all = integration + integration_new
+for f in integration_all:
     text = f.read_text()
     if "public static boolean enabled = false;" not in text:
         fail.append(f"{f.name}: missing 'enabled = false' default")
@@ -240,7 +250,7 @@ for name, listed in (("PACKAGES", [d.name for d in proto_main.rglob("*")
         fail.append(f"integrate-into-leaf.sh {name} stale entry: {item}")
 
 api = re.compile(r"org\.bukkit|io\.papermc|leaf-api|paper-api")
-for area in ("prototype", "integration", "patches", "scripts"):
+for area in ("prototype", "integration", "integration-new", "patches", "scripts"):
     for p in (ROOT / area).rglob("*"):
         if p.is_file() and p.suffix in (".java", ".patch", ".py", ".sh", ".txt"):
             if p.name == Path(__file__).name:
@@ -262,6 +272,7 @@ if fail:
     for item in fail:
         print(" -", item)
     sys.exit(1)
-print(f"COMPAT GUARD PASS: {len(integration)}/10 integration default-off, "
+print(f"COMPAT GUARD PASS: {len(integration_all)} integration default-off "
+      f"({len(integration)} old-API + {len(integration_new)} new-API), "
       f"{len(defaults)} prototype DEFAULT_ENABLED=false, "
       "0 Bukkit/Paper API refs, patch targets NMS/Leaf only")

@@ -243,22 +243,47 @@ def verify_reachable(src: str, methods, what: str) -> None:
                     "and rerun")
 
 
+_INDEX_EXPR = r"(?:[^\[\];{}]|\[[^\]]*\])+?"
+_RETURN_2D = re.compile(
+    r"return\s+(?:\(\w+\)\s*)?(?:this\.)?(\w+)\s*"
+    r"\[(" + _INDEX_EXPR + r")\]\s*\[(" + _INDEX_EXPR + r")\]\s*;")
+
+
+def _norm_expr(expr):
+    return " ".join(expr.split())
+
+
 def _holder_branch(code):
     """Extract (field, idx1, idx2) from an applied FastMap branch.
 
     Field/index names vary by MC version (CI #68: 1.21.x drifted
     from neighbors[propertyIndex][valueIndex]); consistency between
     branch, vanilla fallback and clear body is what is pinned.
+    CI #69: every 1.21.x leg found 0 plain-identifier returns, so
+    index expressions (e.g. property.getInternalIndex(value)),
+    a cast, or a missing this. are all accepted; the branch and
+    the fallback must carry the SAME expressions, so exactly one
+    of them evaluates per call (no double side effect).
     """
     span = method_span(code, "setValueInternal")
     body = code[span[0]:span[1]] if span else ""
     m = re.search(
-        r"if \(this\.patatasFastMap != null\) \{\n"
-        r"\s*return this\.patatasFastMap\.neighbour"
-        r"\(this\.patatasIndex, (\w+), (\w+)\);\n"
-        r"\s*\}\n"
-        r"\s*return this\.(\w+)\[\1\]\[\2\];", body)
-    return (m.group(3), m.group(1), m.group(2)) if m else None
+        r"if \(this\.patatasFastMap != null\) \{\s*"
+        r"return this\.patatasFastMap\.neighbour"
+        r"\(this\.patatasIndex,\s*(" + _INDEX_EXPR + r"),\s*("
+        + _INDEX_EXPR + r")\);\s*\}\s*"
+        r"(return\s+(?:\(\w+\)\s*)?(?:this\.)?\w+\s*"
+        r"\[(?:" + _INDEX_EXPR + r")\]\s*\[(?:"
+        + _INDEX_EXPR + r")\]\s*;)", body)
+    if not m:
+        return None
+    fb = _RETURN_2D.search(m.group(3))
+    if not fb:
+        return None
+    if (_norm_expr(m.group(1)) != _norm_expr(fb.group(2))
+            or _norm_expr(m.group(2)) != _norm_expr(fb.group(3))):
+        return None
+    return fb.group(1), _norm_expr(fb.group(2)), _norm_expr(fb.group(3))
 
 
 def edit_holder(src: str) -> str:
@@ -312,21 +337,22 @@ def edit_holder(src: str) -> str:
                                "patatasPropertyKeys",
                                "patatasClearNeighbors"], "StateHolder")
         return src
-    # Detect neighbour table field + index variables from the
-    # vanilla return inside setValueInternal (names vary by MC
-    # version). Identifier indices only: re-evaluating a complex
-    # index expression in the FastMap branch could side-effect.
+    # Detect neighbour table field + index expressions from the
+    # vanilla return inside setValueInternal (names/shapes vary by
+    # MC version, CI #69 all 1.21.x). Expression indices are safe:
+    # branch and fallback are mutually exclusive returns, so each
+    # expression evaluates at most once per call.
     span = method_span(src, "setValueInternal")
     if not span:
         raise Drift("setValueInternal method not found")
     body = src[span[0]:span[1]]
-    hits = list(re.finditer(
-        r"return this\.(\w+)\[(\w+)\]\[(\w+)\];", body))
+    hits = list(_RETURN_2D.finditer(body))
     if len(hits) != 1:
         raise Drift(
             "setValueInternal neighbours return: expected exactly "
-            f"one return this.<field>[<i>][<j>];, found {len(hits)}")
-    field, idx1, idx2 = hits[0].groups()
+            f"one return <field>[<i>][<j>];, found {len(hits)}")
+    field = hits[0].group(1)
+    idx1, idx2 = _norm_expr(hits[0].group(2)), _norm_expr(hits[0].group(3))
     km = re.search(r"Property<\?>\[\]\s+(\w+)\s*;", src)
     keys_field = km.group(1) if km else "propertyKeys"
     # 1. Fields + package-private accessors after the owner field.
@@ -354,7 +380,7 @@ def edit_holder(src: str) -> str:
     # clear body now also contains this.<field> (not a return).
     span = method_span(src, "setValueInternal")
     body = src[span[0]:span[1]]
-    m = re.search(r"return this\.\w+\[\w+\]\[\w+\];", body)
+    m = _RETURN_2D.search(body)
     replacement = (
         "// PatatasLeaf - Ferrite FastMap\n"
         "            if (this.patatasFastMap != null) {\n"
@@ -675,6 +701,9 @@ def main(argv):
     except Drift as e:
         ctx = dump_context(holder, definition, leaf)
         print(f"ANCHOR DRIFT: {e}\ncontext dumped: {ctx}", file=sys.stderr)
+        # Also print it: the runner file is gone after the job, and
+        # CI #69 logs showed only the path, hiding the real shape.
+        print(ctx.read_text()[:6000], file=sys.stderr)
         return 2
     already = (MARKER in holder.read_text()
                and MARKER in definition.read_text())

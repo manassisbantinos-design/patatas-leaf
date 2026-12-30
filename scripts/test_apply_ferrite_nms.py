@@ -562,6 +562,41 @@ def main():
         assert r.returncode == 0 and "already applied" in r.stdout, \
             r.stdout + r.stderr
 
+    # CI #69 shape: every 1.21.x leg found 0 plain returns.
+    # Expression index + no this. + cast must hook, branch and
+    # fallback carrying the same expressions, idempotent after.
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        state = root / STATE
+        state.mkdir(parents=True)
+        holder = state / "StateHolder.java"
+        variant = HOLDER.replace(
+            "return this.neighbors[propertyIndex][valueIndex];",
+            "return (S) neighbors[propertyIndex]"
+            "[property.getInternalIndex(value)];")
+        assert variant != HOLDER
+        holder.write_text(variant)
+        (state / "StateDefinition.java").write_text(DEFINITION)
+        r = run(root)
+        assert r.returncode == 0, f"expr-index variant: {r.stderr}"
+        out = holder.read_text()
+        assert ("neighbour(this.patatasIndex, propertyIndex, "
+                "property.getInternalIndex(value))") in out, out
+        assert ("return (S) neighbors[propertyIndex]"
+                "[property.getInternalIndex(value)];") in out, out
+        r = run(root)
+        assert r.returncode == 0 and "already applied" in r.stdout, \
+            r.stdout + r.stderr
+        # Drift must print the context into the log (stderr), not
+        # only dump a runner file that vanishes (CI #69).
+        holder.write_text(HOLDER.replace(
+            "return this.neighbors[propertyIndex][valueIndex];",
+            "return null;"))
+        r = run(root)
+        assert r.returncode == 2, r.stdout + r.stderr
+        assert "setValueInternal" in r.stderr, r.stderr
+        assert "return null;" in r.stderr, r.stderr
+
     print("OK: apply/idempotent/check/partial-holder/partial-definition/"
           "partial-setter/nullcheck/clear/index-decl/both-in-multi/"
           "gate-negation/return-strip/fallback/skip-return/sizes/"
@@ -569,7 +604,7 @@ def main():
           "unreachable/creation-temp-return/helper-scope-gate-order/"
           "gate-return-bind/holder-gate-bind/lookup-bind/"
           "holder-accessor-scope/keys-assign-bind/"
-          "conditional-guard-ok")
+          "conditional-guard-ok/expr-index-return/drift-context-log")
     return 0
 
 

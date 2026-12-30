@@ -10,7 +10,7 @@ import org.dreeam.leaf.config.annotations.ConfigInfo;
 // the old ConfigModules API for 26.1.2 and older). Default off =
 // stock Leaf. Leaf already ships Lithium-derived patches; audit surface only, enabled is a no-op (warn logged).
 @ConfigClassInfo(category = ConfigCategory.PERF, name = "lithium-audit", comments = {
-    """Lithium audit (Patatas Leaf): Leaf already ships Lithium-derived patches, this is NOT a re-port. NOT WIRED YET: enabled=true currently does nothing (audit surface only)."""
+    "Lithium audit (Patatas Leaf): Leaf already ships Lithium-derived patches, this is NOT a re-port. NOT WIRED YET: enabled=true currently does nothing (audit surface only)."
 })
 public class LithiumAudit implements ConfigModule {
 

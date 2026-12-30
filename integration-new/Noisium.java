@@ -10,7 +10,7 @@ import org.dreeam.leaf.config.annotations.ConfigInfo;
 // the old ConfigModules API for 26.1.2 and older). Default off =
 // stock Leaf. NOT WIRED into worldgen; enabled is a no-op (warn logged), seed-parity gated.
 @ConfigClassInfo(category = ConfigCategory.PERF, name = "noisium", comments = {
-    """Noisium worldgen noise (Patatas Leaf). NOT WIRED YET: default off, and enabled=true currently does nothing (stock worldgen). Do not enable expecting a gain until worldgen wiring + seed-parity proof land."""
+    "Noisium worldgen noise (Patatas Leaf). NOT WIRED YET: default off, and enabled=true currently does nothing (stock worldgen). Do not enable expecting a gain until worldgen wiring + seed-parity proof land."
 })
 public class Noisium implements ConfigModule {
 

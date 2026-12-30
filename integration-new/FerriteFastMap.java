@@ -10,7 +10,7 @@ import org.dreeam.leaf.config.annotations.ConfigInfo;
 // the old ConfigModules API for 26.1.2 and older). Default off =
 // stock Leaf. enabled=true alone engages nothing: state definitions build before config load, JVM must also start with -Dpatatas.ferrite-fastmap=true (restart to change). onLoaded warns on flag/FastMap mismatch.
 @ConfigClassInfo(category = ConfigCategory.PERF, name = "ferrite-fastmap", comments = {
-    """FerriteCore FastMap blockstate neighbours (Patatas Leaf). One flat array per block instead of a neighbour table per state. Aims to save idle RAM (unproven until A/B). Default off until A/B benchmarked. enabled=true alone does NOT engage it: also needs -Dpatatas.ferrite-fastmap=true and restart."""
+    "FerriteCore FastMap blockstate neighbours (Patatas Leaf). One flat array per block instead of a neighbour table per state. Aims to save idle RAM (unproven until A/B). Default off until A/B benchmarked. enabled=true alone does NOT engage it: also needs -Dpatatas.ferrite-fastmap=true and restart."
 })
 public class FerriteFastMap implements ConfigModule {
 

@@ -10,7 +10,7 @@ import org.dreeam.leaf.config.annotations.ConfigInfo;
 // the old ConfigModules API for 26.1.2 and older). Default off =
 // stock Leaf. NOT WIRED into light engine; enabled is a no-op (warn logged).
 @ConfigClassInfo(category = ConfigCategory.PERF, name = "scalable-lux", comments = {
-    """ScalableLux parallel lighting (Patatas Leaf). NOT WIRED YET: default off, and enabled=true currently does nothing (stock lighting). Do not enable expecting a gain until light-engine wiring + format-compat proof land."""
+    "ScalableLux parallel lighting (Patatas Leaf). NOT WIRED YET: default off, and enabled=true currently does nothing (stock lighting). Do not enable expecting a gain until light-engine wiring + format-compat proof land."
 })
 public class ScalableLux implements ConfigModule {
 

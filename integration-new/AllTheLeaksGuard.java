@@ -10,7 +10,7 @@ import org.dreeam.leaf.config.annotations.ConfigInfo;
 // the old ConfigModules API for 26.1.2 and older). Default off =
 // stock Leaf. PARTIALLY wired: enabled only caps NodeEvaluatorCache return pool; clear-on-unload/soak not wired.
 @ConfigClassInfo(category = ConfigCategory.PERF, name = "alltheleaks", comments = {
-    """AllTheLeaks guard (Patatas Leaf). Default off. enabled=true currently only caps the NodeEvaluator return pool; clear-on-unload and soak leak detection are not wired yet. Benchmark/soak before enabling."""
+    "AllTheLeaks guard (Patatas Leaf). Default off. enabled=true currently only caps the NodeEvaluator return pool; clear-on-unload and soak leak detection are not wired yet. Benchmark/soak before enabling."
 })
 public class AllTheLeaksGuard implements ConfigModule {
 

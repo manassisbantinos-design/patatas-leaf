@@ -10,7 +10,7 @@ import org.dreeam.leaf.config.annotations.ConfigInfo;
 // the old ConfigModules API for 26.1.2 and older). Default off =
 // stock Leaf. Master AND per-policy switch both on = active (fail-closed). NOT WIRED into engine yet: flags are a no-op until callers land + phone A/B.
 @ConfigClassInfo(category = ConfigCategory.PERF, name = "chunk", comments = {
-    """Chunk policies (Patatas Leaf). Default off = stock. Master enabled AND the per-policy switch must both be on. NOT wired into the engine yet (caller seam ChunkPolicyCaller exists, no anchor): flags are currently a no-op until callers land and pass phone A/B. Benchmark before enabling."""
+    "Chunk policies (Patatas Leaf). Default off = stock. Master enabled AND the per-policy switch must both be on. NOT wired into the engine yet (caller seam ChunkPolicyCaller exists, no anchor): flags are currently a no-op until callers land and pass phone A/B. Benchmark before enabling."
 })
 public class ChunkPolicies implements ConfigModule {
 

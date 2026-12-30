@@ -210,6 +210,10 @@ for f in integration_all:
     text = f.read_text()
     if "public static boolean enabled = false;" not in text:
         fail.append(f"{f.name}: missing 'enabled = false' default")
+    # Java text block opening """ must be followed by a line terminator
+    # (CI #70: """text""" same-line = 407 compile errors on 26.2/26.3).
+    if re.search(r'\"\"\"(?=[^\s},;)])', text):
+        fail.append(f"{f.name}: illegal text block open (missing line terminator)")
     code = strip_noncode(text)
     if FORCE_ON.search(code) or FORCE_ON_LITERAL_PARSE.search(strip_noncode(text, keep_strings=True)):
         fail.append(f"{f.name}: force-on assignment in code")

@@ -10,7 +10,7 @@ import org.dreeam.leaf.config.annotations.ConfigInfo;
 // the old ConfigModules API for 26.1.2 and older). Default off =
 // stock Leaf. Wired via apply-core-wiring into ExecutorFactory where present (optional pre-1.21.11). Pool size read once at startup: restart to apply enabled/workers. big-cores has no consumer yet (no-op).
 @ConfigClassInfo(category = ConfigCategory.PERF, name = "thread-tweak", comments = {
-    """ThreadTweak scheduling (Patatas Leaf). Default off = stock Folia async pool. enabled=true sizes that pool to cores-1 (or workers, clamped to cores); android-priorities additionally lowers its thread priority. Virtual threads bypass both. big-cores is not consumed yet (no-op). Restart to apply enabled/workers changes. Benchmark before enabling."""
+    "ThreadTweak scheduling (Patatas Leaf). Default off = stock Folia async pool. enabled=true sizes that pool to cores-1 (or workers, clamped to cores); android-priorities additionally lowers its thread priority. Virtual threads bypass both. big-cores is not consumed yet (no-op). Restart to apply enabled/workers changes. Benchmark before enabling."
 })
 public class ThreadTweak implements ConfigModule {
 

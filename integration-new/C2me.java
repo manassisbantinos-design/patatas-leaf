@@ -10,7 +10,7 @@ import org.dreeam.leaf.config.annotations.ConfigInfo;
 // the old ConfigModules API for 26.1.2 and older). Default off =
 // stock Leaf. NOT WIRED into Moonrise chunk engine; enabled is a no-op (warn logged).
 @ConfigClassInfo(category = ConfigCategory.PERF, name = "c2me", comments = {
-    """C2ME chunk threading delta (Patatas Leaf). NOT WIRED YET: default off, and enabled=true currently does nothing (stock Moonrise chunk system). Do not enable expecting a gain until delta wiring + audit gates land."""
+    "C2ME chunk threading delta (Patatas Leaf). NOT WIRED YET: default off, and enabled=true currently does nothing (stock Moonrise chunk system). Do not enable expecting a gain until delta wiring + audit gates land."
 })
 public class C2me implements ConfigModule {
 

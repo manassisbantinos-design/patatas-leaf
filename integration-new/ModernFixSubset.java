@@ -10,7 +10,7 @@ import org.dreeam.leaf.config.annotations.ConfigInfo;
 // the old ConfigModules API for 26.1.2 and older). Default off =
 // stock Leaf. PARTIALLY wired: only Done hook runs; enabled currently effectively no-op.
 @ConfigClassInfo(category = ConfigCategory.PERF, name = "modernfix", comments = {
-    """ModernFix server subset (Patatas Leaf). PARTIALLY WIRED: only the Done hook runs; no deferrable-task, reload-cache or trim-hook call sites yet, so enabled=true is currently effectively a no-op. Default off until those land and A/B is benchmarked."""
+    "ModernFix server subset (Patatas Leaf). PARTIALLY WIRED: only the Done hook runs; no deferrable-task, reload-cache or trim-hook call sites yet, so enabled=true is currently effectively a no-op. Default off until those land and A/B is benchmarked."
 })
 public class ModernFixSubset implements ConfigModule {
 

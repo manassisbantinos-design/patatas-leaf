@@ -597,6 +597,51 @@ def main():
         assert "setValueInternal" in r.stderr, r.stderr
         assert "return null;" in r.stderr, r.stderr
 
+    # CI #71 shape (all 1.21.x): neighbours is Map<Property<?>, S[]>,
+    # return this.neighbours.get(property)[internalIndex]; no
+    # Property[] field (keys from values map), no initializeNeighbors
+    # method. Branch must scan keys, clear must null neighbours,
+    # re-apply idempotent; stripped branch must fail loud.
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        state = root / STATE
+        state.mkdir(parents=True)
+        holder = state / "StateHolder.java"
+        variant = """package net.minecraft.world.level.block.state;
+public class StateHolder<O, S extends StateHolder<O, S>> {
+    protected final O owner;
+    private final ImmutableMap<Property<?>, Comparable<?>> values;
+    private Map<Property<?>, S[]> neighbours;
+    private <T extends Comparable<T>> S setValueInternal(
+            Property<T> property, T value) {
+        int internalIndex = property.getInternalIndex(value);
+        return this.neighbours.get(property)[internalIndex];
+    }
+    public boolean isSingletonState() { return false; }
+}
+"""
+        holder.write_text(variant)
+        (state / "StateDefinition.java").write_text(DEFINITION)
+        r = run(root)
+        assert r.returncode == 0, f"map variant must hook: {r.stderr}"
+        out = holder.read_text()
+        assert "patatasKeys[patatasP] == property" in out, out
+        assert ("neighbour(this.patatasIndex, patatasP, "
+                "internalIndex)") in out, out
+        assert ("return this.neighbours.get(property)"
+                "[internalIndex];") in out, out
+        assert "this.neighbours = null;" in out, out
+        assert "this.values.keySet().toArray(" in out, out
+        r = run(root)
+        assert r.returncode == 0 and "already applied" in r.stdout, \
+            r.stdout + r.stderr
+        holder.write_text(out.replace(
+            "patatasKeys[patatasP] == property",
+            "patatasKeys[patatasP] == null"))
+        r = run(root)
+        assert r.returncode == 2, \
+            f"stripped map branch must fail loud: {r.stdout}"
+
     print("OK: apply/idempotent/check/partial-holder/partial-definition/"
           "partial-setter/nullcheck/clear/index-decl/both-in-multi/"
           "gate-negation/return-strip/fallback/skip-return/sizes/"
@@ -604,7 +649,8 @@ def main():
           "unreachable/creation-temp-return/helper-scope-gate-order/"
           "gate-return-bind/holder-gate-bind/lookup-bind/"
           "holder-accessor-scope/keys-assign-bind/"
-          "conditional-guard-ok/expr-index-return/drift-context-log")
+          "conditional-guard-ok/expr-index-return/drift-context-log/"
+          "map-neighbours-1.21")
     return 0
 
 

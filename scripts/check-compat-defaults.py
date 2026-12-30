@@ -205,7 +205,13 @@ integration_new = sorted((ROOT / "integration-new").glob("*.java")) \
 if integration_new and [f.name for f in integration_new] != \
         [f.name for f in integration]:
     fail.append("integration-new module names != integration names")
-integration_all = integration + integration_new
+# Mid config API set (Leaf 26.2, CI #71): same rules again.
+integration_mid = sorted((ROOT / "integration-mid").glob("*.java")) \
+    if (ROOT / "integration-mid").is_dir() else []
+if integration_mid and [f.name for f in integration_mid] != \
+        [f.name for f in integration]:
+    fail.append("integration-mid module names != integration names")
+integration_all = integration + integration_new + integration_mid
 for f in integration_all:
     text = f.read_text()
     if "public static boolean enabled = false;" not in text:
@@ -254,12 +260,20 @@ for name, listed in (("PACKAGES", [d.name for d in proto_main.rglob("*")
         fail.append(f"integrate-into-leaf.sh {name} stale entry: {item}")
 
 api = re.compile(r"org\.bukkit|io\.papermc|leaf-api|paper-api")
-for area in ("prototype", "integration", "integration-new", "patches", "scripts"):
+for area in ("prototype", "integration", "integration-new",
+             "integration-mid", "patches", "scripts"):
     for p in (ROOT / area).rglob("*"):
         if p.is_file() and p.suffix in (".java", ".patch", ".py", ".sh", ".txt"):
             if p.name == Path(__file__).name:
                 continue
-            if api.search(p.read_text(errors="ignore")):
+            text = p.read_text(errors="ignore")
+            if area == "integration-mid":
+                # Leaf 26.2 ConfigModule.onLoaded(YamlConfiguration)
+                # signature forces this one type; it is Leaf's config
+                # plumbing, not plugin API surface. Nothing else allowed.
+                text = text.replace(
+                    "org.bukkit.configuration.file.YamlConfiguration", "")
+            if api.search(text):
                 fail.append(f"{p.relative_to(ROOT)}: Bukkit/Paper API reference")
 
 for patch in sorted((ROOT / "patches").glob("*.patch")):
@@ -277,6 +291,7 @@ if fail:
         print(" -", item)
     sys.exit(1)
 print(f"COMPAT GUARD PASS: {len(integration_all)} integration default-off "
-      f"({len(integration)} old-API + {len(integration_new)} new-API), "
+      f"({len(integration)} old-API + {len(integration_mid)} mid-API + "
+      f"{len(integration_new)} new-API), "
       f"{len(defaults)} prototype DEFAULT_ENABLED=false, "
       "0 Bukkit/Paper API refs, patch targets NMS/Leaf only")

@@ -62,13 +62,15 @@ with tempfile.TemporaryDirectory() as tmp:
     check("public static boolean enabled = false;" in text,
           "ChunkPolicies master default off")
 
-    # New config API tree (Leaf 26.2+, CI #69): ConfigModule marker
-    # must select integration-new, never the old ConfigModules set.
+    # New config API tree (Leaf 26.3, CI #71): ConfigClassInfo marker
+    # must select integration-new, never the old/mid sets.
     leaf2 = pathlib.Path(tmp) / "leaf2"
     opt2 = leaf2 / "leaf-server/src/main/java/org/dreeam/leaf/config/modules/opt"
     opt2.mkdir(parents=True)
-    (leaf2 / "leaf-server/src/main/java/org/dreeam/leaf/config"
-     / "ConfigModule.java").write_text("// new API\n")
+    cfg2 = leaf2 / "leaf-server/src/main/java/org/dreeam/leaf/config"
+    (cfg2 / "ConfigModule.java").write_text("// new API\n")
+    (cfg2 / "annotations").mkdir()
+    (cfg2 / "annotations" / "ConfigClassInfo.java").write_text("// 26.3\n")
     r = subprocess.run(
         ["bash", str(ROOT / "scripts/integrate-into-leaf.sh"), str(leaf2)],
         capture_output=True, text=True)
@@ -82,7 +84,28 @@ with tempfile.TemporaryDirectory() as tmp:
         check("ConfigModules" not in dst.read_text().replace(
             "old ConfigModules API", ""),
               f"new-API module {src.name} must not use old API")
-    # Unknown API (neither marker) must fail loud, not guess.
+    # Mid config API tree (Leaf 26.2, CI #71): ConfigModule without
+    # ConfigClassInfo must select integration-mid, never integration-new
+    # (69 compile errors there) nor the old ConfigModules set.
+    leaf_mid = pathlib.Path(tmp) / "leaf-mid"
+    opt_mid = (leaf_mid / "leaf-server/src/main/java/org/dreeam/leaf"
+               / "config/modules/opt")
+    opt_mid.mkdir(parents=True)
+    (leaf_mid / "leaf-server/src/main/java/org/dreeam/leaf/config"
+     / "ConfigModule.java").write_text("// mid API 26.2\n")
+    r = subprocess.run(
+        ["bash", str(ROOT / "scripts/integrate-into-leaf.sh"), str(leaf_mid)],
+        capture_output=True, text=True)
+    check(r.returncode == 0, f"mid-API run exit {r.returncode}: {r.stderr}")
+    check("config API: integration-mid" in r.stdout,
+          f"mid-API selection logged: {r.stdout}")
+    for src in sorted((ROOT / "integration-mid").glob("*.java")):
+        dst = opt_mid / src.name
+        check(dst.is_file() and dst.read_bytes() == src.read_bytes(),
+              f"mid-API module copied {src.name}")
+        check("ConfigClassInfo" not in dst.read_text(),
+              f"mid-API module {src.name} must not use 26.3 annotations")
+    # Unknown API (no marker) must fail loud, not guess.
     leaf3 = pathlib.Path(tmp) / "leaf3"
     (leaf3 / "leaf-server/src/main/java/org/dreeam/leaf/config/modules/opt"
      ).mkdir(parents=True)

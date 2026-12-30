@@ -130,6 +130,39 @@ public final class FastMapHooks {
         return ENGAGEMENT_LOGGED.get();
     }
 
+    /**
+     * Warning when the Leaf config flag and the construction that
+     * already happened disagree, else null. StateDefinitions build
+     * during registry bootstrap, before config modules load, so the
+     * config value alone decides nothing: config=true without
+     * {@code -Dpatatas.ferrite-fastmap=true} at JVM start leaves
+     * vanilla neighbours active while the boot log says "on", and
+     * config=false does not roll back a FastMap already wired by
+     * that property while the log says "off". The integration
+     * module logs this on load; engagementCount is the ground
+     * truth (constructionEnabled() after config load would just
+     * echo the config flag back when the property is absent).
+     */
+    public static String configMismatchWarning(boolean configEnabled) {
+        int engaged = engagementCount();
+        if (configEnabled && engaged == 0) {
+            return "performance.ferrite-fastmap.enabled=true but no "
+                + "FastMap was constructed (state definitions build "
+                + "before config load); vanilla neighbours stay "
+                + "active. Restart with "
+                + "-Dpatatas.ferrite-fastmap=true to engage it.";
+        }
+        if (!configEnabled && engaged > 0) {
+            return "performance.ferrite-fastmap.enabled=false but "
+                + "FastMap is already wired for " + engaged
+                + " block/fluid state definitions (via "
+                + "-Dpatatas.ferrite-fastmap); config=false does "
+                + "not roll it back. Remove the JVM property and "
+                + "restart for vanilla neighbours.";
+        }
+        return null;
+    }
+
     /** Test/dev only: clear counter + once-flag, restore stdout sink. */
     static void resetEngagementForTests() {
         ENGAGED_BLOCKS.set(0);

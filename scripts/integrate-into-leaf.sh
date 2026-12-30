@@ -12,14 +12,16 @@
 #   integration/*.java -> .../leaf/config/modules/opt/
 #     FerriteFastMap, ThreadTweak, Noisium, ScalableLux, KryptonNetwork,
 #     ModernFixSubset, C2me, LithiumAudit, AllTheLeaksGuard, ChunkPolicies
-#   Config API split (CI #69): Leaf 26.2+ rewrote config
-#   (ConfigModule interface + @ConfigClassInfo/@ConfigInfo, no
-#   ConfigModules/EnumConfigCategory), so 26.2/26.3 compile failed
-#   with 78 cannot-find-symbol errors. integration-new/ holds the
-#   same 10 modules on the new API; which set is copied is decided
-#   by the checkout itself (config/ConfigModule.java vs
-#   config/ConfigModules.java), never by a version guess. Neither
-#   marker = unknown API = fail loud, copy nothing.
+#   Config API split (CI #69/#71): three generations, same 10 modules.
+#   <=26.1.2: ConfigModules/EnumConfigCategory (integration/).
+#   26.2: abstract ConfigModule + @ConfigInfo(category,name) +
+#   onLoaded(YamlConfiguration), no ConfigClassInfo (integration-mid/;
+#   CI #71 26.2 = 69 errors on the 26.3 set). 26.3: ConfigModule +
+#   @ConfigClassInfo/@ConfigInfo field annotations (integration-new/).
+#   Which set is copied is decided by the checkout itself
+#   (config/annotations/ConfigClassInfo.java vs config/ConfigModule.java
+#   vs config/ConfigModules.java), never by a version guess. No marker
+#   = unknown API = fail loud, copy nothing.
 #
 # Does NOT apply the NMS StateHolder hook (patches/0001, context-regen
 # required after applyPatches on JDK 25), and does not wire any boost
@@ -48,12 +50,14 @@ for pkg in "${PACKAGES[@]}"; do
   cp "$from"/*.java "$SRC/$pkg/"
 done
 
-if [ -f "$SRC/config/ConfigModule.java" ] && [ ! -f "$SRC/config/ConfigModules.java" ]; then
+if [ -f "$SRC/config/annotations/ConfigClassInfo.java" ]; then
   INTEGRATION="integration-new"
+elif [ -f "$SRC/config/ConfigModule.java" ] && [ ! -f "$SRC/config/ConfigModules.java" ]; then
+  INTEGRATION="integration-mid"
 elif [ -f "$SRC/config/ConfigModules.java" ]; then
   INTEGRATION="integration"
 else
-  echo "unknown Leaf config API (no config/ConfigModule.java nor ConfigModules.java under $SRC): refusing to guess" >&2
+  echo "unknown Leaf config API (no ConfigClassInfo.java, ConfigModule.java nor ConfigModules.java under $SRC/config): refusing to guess" >&2
   exit 1
 fi
 echo "config API: $INTEGRATION"

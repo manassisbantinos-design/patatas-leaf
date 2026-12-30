@@ -247,6 +247,14 @@ _INDEX_EXPR = r"(?:[^\[\];{}]|\[[^\]]*\])+?"
 _RETURN_2D = re.compile(
     r"return\s+(?:\(\w+\)\s*)?(?:this\.)?(\w+)\s*"
     r"\[(" + _INDEX_EXPR + r")\]\s*\[(" + _INDEX_EXPR + r")\]\s*;")
+# 1.21.x shape (CI #71, all six legs): neighbours is a
+# Map<Property<?>, S[]>, lookup is field.get(property)[internalIndex].
+# No property index exists in that shape, so the FastMap branch scans
+# patatasPropertyKeys() for the property identity (same key order the
+# builder used) and only then calls neighbour(index, p, valueIndex).
+_RETURN_MAP = re.compile(
+    r"return\s+(?:\(\w+\)\s*)?(?:this\.)?(\w+)\.get\(\s*(\w+)\s*\)\s*"
+    r"\[(" + _INDEX_EXPR + r")\]\s*;")
 
 
 def _norm_expr(expr):
@@ -275,15 +283,39 @@ def _holder_branch(code):
         r"(return\s+(?:\(\w+\)\s*)?(?:this\.)?\w+\s*"
         r"\[(?:" + _INDEX_EXPR + r")\]\s*\[(?:"
         + _INDEX_EXPR + r")\]\s*;)", body)
+    if m:
+        fb = _RETURN_2D.search(m.group(3))
+        if not fb:
+            return None
+        if (_norm_expr(m.group(1)) != _norm_expr(fb.group(2))
+                or _norm_expr(m.group(2)) != _norm_expr(fb.group(3))):
+            return None
+        return fb.group(1), _norm_expr(fb.group(2)), _norm_expr(fb.group(3))
+    # Map shape (1.21.x): branch scans keys for the property, then
+    # neighbour(index, patatasP, <idx>); fallback field.get(prop)[idx]
+    # must carry the same property name and index expression.
+    m = re.search(
+        r"if \(this\.patatasFastMap != null\) \{\s*"
+        r"net\.minecraft\.world\.level\.block\.state\.properties"
+        r"\.Property<\?>\s*\[\] patatasKeys = this\.patatasPropertyKeys\(\);\s*"
+        r"for \(int patatasP = 0; patatasP < patatasKeys\.length; "
+        r"patatasP\+\+\) \{\s*"
+        r"if \(patatasKeys\[patatasP\] == (\w+)\) \{\s*"
+        r"return this\.patatasFastMap\.neighbour"
+        r"\(this\.patatasIndex, patatasP,\s*(" + _INDEX_EXPR + r")\);\s*"
+        r"\}\s*\}\s*"
+        r"throw new IllegalArgumentException\([^;]*\);\s*\}\s*"
+        r"(return\s+(?:\(\w+\)\s*)?(?:this\.)?\w+\.get\(\s*\w+\s*\)\s*"
+        r"\[(?:" + _INDEX_EXPR + r")\]\s*;)", body)
     if not m:
         return None
-    fb = _RETURN_2D.search(m.group(3))
+    fb = _RETURN_MAP.search(m.group(3))
     if not fb:
         return None
-    if (_norm_expr(m.group(1)) != _norm_expr(fb.group(2))
+    if (m.group(1) != fb.group(2)
             or _norm_expr(m.group(2)) != _norm_expr(fb.group(3))):
         return None
-    return fb.group(1), _norm_expr(fb.group(2)), _norm_expr(fb.group(3))
+    return fb.group(1), fb.group(2), _norm_expr(fb.group(3))
 
 
 def edit_holder(src: str) -> str:
@@ -300,30 +332,30 @@ def edit_holder(src: str) -> str:
         verify_applied(src, [
             "public org.dreeam.leaf.ferrite.FastMap<S> patatasFastMap;",
             "public int patatasIndex = -1;",
-            # Positive gate contiguous with its skip return, exact:
-            # '!constructionEnabled()' would skip neighbours flag-OFF
-            # (null table + null FastMap), and separate fragments
-            # passed an emptied gate ('&& false') with the skip
-            # fragment carried by a second unconditional condition
-            # -- same flag-OFF skip. Skip must return, not just test.
-            "if (org.dreeam.leaf.ferrite.FastMapHooks"
-            ".constructionEnabled()\n"
-            "                && !this.isSingletonState()) {\n"
-            "            return;",
         ], "StateHolder")
-        verify_in_method(src, "initializeNeighbors", [
-            "if (org.dreeam.leaf.ferrite.FastMapHooks"
-            ".constructionEnabled()\n"
-            "                && !this.isSingletonState()) {\n"
-            "            return;",
-        ], "StateHolder")
+        # Neighbour-init skip gate, only where an init method exists
+        # (1.21.x map shape may populate neighbours without one; then
+        # patatasClearNeighbors in the setter is the retention saving).
+        init_method = next(
+            (name for name in ("initializeNeighbors",
+                               "initializeNeighbours")
+             if method_span(code, name)), None)
+        if init_method:
+            verify_in_method(src, init_method, [
+                "if (org.dreeam.leaf.ferrite.FastMapHooks"
+                ".constructionEnabled()\n"
+                "                && !this.isSingletonState()) {\n"
+                "            return;",
+            ], "StateHolder")
         # Accessor bodies scoped: file-wide fragments passed with
         # each body moved to a dead method -- keys=null (NPE
         # flag-ON) or neighbours never cleared (RAM saving lost).
         # Keys field name varies by version; clear must null the
         # same field the fallback reads.
         for method, pattern in [
-                ("patatasPropertyKeys", r"return this\.\w+;"),
+                ("patatasPropertyKeys",
+                 r"return this\.\w+(?:\.keySet\(\)\.toArray"
+                 r"\(new [^;]+\))?;"),
                 ("patatasClearNeighbors",
                  rf"this\.{field} = null;")]:
             span = method_span(code, method)
@@ -333,9 +365,10 @@ def edit_holder(src: str) -> str:
                     f"StateHolder.{method}: marker present but hook "
                     f"incomplete, {pattern!r} not in body; restore "
                     "generated sources (applyAllPatches) and rerun")
-        verify_reachable(src, ["setValueInternal", "initializeNeighbors",
-                               "patatasPropertyKeys",
-                               "patatasClearNeighbors"], "StateHolder")
+        verify_reachable(
+            src, ["setValueInternal", "patatasPropertyKeys",
+                  "patatasClearNeighbors"]
+            + ([init_method] if init_method else []), "StateHolder")
         return src
     # Detect neighbour table field + index expressions from the
     # vanilla return inside setValueInternal (names/shapes vary by
@@ -347,17 +380,50 @@ def edit_holder(src: str) -> str:
         raise Drift("setValueInternal method not found")
     body = src[span[0]:span[1]]
     hits = list(_RETURN_2D.finditer(body))
-    if len(hits) != 1:
+    map_hits = list(_RETURN_MAP.finditer(body))
+    if len(hits) == 1 and not map_hits:
+        shape = "2d"
+        field = hits[0].group(1)
+        idx1 = _norm_expr(hits[0].group(2))
+        idx2 = _norm_expr(hits[0].group(3))
+    elif len(map_hits) == 1 and not hits:
+        # 1.21.x: neighbours Map<Property<?>, S[]> (CI #71).
+        shape = "map"
+        field = map_hits[0].group(1)
+        idx1 = map_hits[0].group(2)  # property parameter name
+        idx2 = _norm_expr(map_hits[0].group(3))
+    else:
         raise Drift(
             "setValueInternal neighbours return: expected exactly "
-            f"one return <field>[<i>][<j>];, found {len(hits)}")
-    field = hits[0].group(1)
-    idx1, idx2 = _norm_expr(hits[0].group(2)), _norm_expr(hits[0].group(3))
+            "one return <field>[<i>][<j>]; or <field>.get(<prop>)"
+            f"[<j>];, found {len(hits)} 2d / {len(map_hits)} map")
     km = re.search(r"Property<\?>\[\]\s+(\w+)\s*;", src)
-    keys_field = km.group(1) if km else "propertyKeys"
+    if km:
+        keys_expr = f"this.{km.group(1)}"
+    else:
+        # No Property[] field (1.21.x): keys are the values map key
+        # set, insertion order = property definition order, the same
+        # order on every call and in the builder.
+        vm = re.search(
+            r"(?:ImmutableMap|Map)<Property<\?>,[^;=]*?>\s+(\w+)\s*;",
+            src)
+        if not vm and shape == "2d":
+            # 26.x 2d shape carries a propertyKeys field the regex
+            # above may miss if declared with other modifiers; a
+            # wrong guess fails compile loud in CI, never silently.
+            keys_expr = "this.propertyKeys"
+        elif not vm:
+            raise Drift(
+                "StateHolder: no Property<?>[] field and no "
+                "Map<Property<?>, ...> values field for "
+                "patatasPropertyKeys()")
+        if vm:
+            keys_expr = (f"this.{vm.group(1)}.keySet().toArray("
+                         "new net.minecraft.world.level.block.state"
+                         ".properties.Property<?>[0])")
     # 1. Fields + package-private accessors after the owner field.
     src = sub_once(
-        src, r"(?m)^(\s*protected final O owner;\n)",
+        src, r"(?m)^(\s*(?:protected|private|public)?\s*final O owner;\n)",
         r"""\1
     // PatatasLeaf - Ferrite FastMap: shared per-block map + own index.
     // null/-1 = vanilla neighbours (flag off / singleton).
@@ -365,14 +431,14 @@ def edit_holder(src: str) -> str:
     public int patatasIndex = -1;
 
     net.minecraft.world.level.block.state.properties.Property<?>[] patatasPropertyKeys() {
-        return this.KEYS_FIELD;
+        return KEYS_EXPR;
     }
 
     void patatasClearNeighbors() {
         this.NEIGHBOUR_FIELD = null;
     }
     // PatatasLeaf end
-""".replace("KEYS_FIELD", keys_field)
+""".replace("KEYS_EXPR", keys_expr)
    .replace("NEIGHBOUR_FIELD", field),
         "StateHolder owner field")
     # 2. Neighbour lookup: FastMap when wired, vanilla otherwise.
@@ -380,12 +446,30 @@ def edit_holder(src: str) -> str:
     # clear body now also contains this.<field> (not a return).
     span = method_span(src, "setValueInternal")
     body = src[span[0]:span[1]]
-    m = _RETURN_2D.search(body)
+    m = (_RETURN_2D if shape == "2d" else _RETURN_MAP).search(body)
+    if shape == "2d":
+        branch = (
+            f"                return this.patatasFastMap.neighbour"
+            f"(this.patatasIndex, {idx1}, {idx2});\n")
+    else:
+        branch = (
+            "                net.minecraft.world.level.block.state"
+            ".properties.Property<?>[] patatasKeys = "
+            "this.patatasPropertyKeys();\n"
+            "                for (int patatasP = 0; "
+            "patatasP < patatasKeys.length; patatasP++) {\n"
+            f"                    if (patatasKeys[patatasP] == {idx1}) {{\n"
+            "                        return this.patatasFastMap"
+            f".neighbour(this.patatasIndex, patatasP, {idx2});\n"
+            "                    }\n"
+            "                }\n"
+            "                throw new IllegalArgumentException("
+            "\"PatatasLeaf FastMap: unknown property \" + "
+            f"{idx1});\n")
     replacement = (
         "// PatatasLeaf - Ferrite FastMap\n"
         "            if (this.patatasFastMap != null) {\n"
-        f"                return this.patatasFastMap.neighbour"
-        f"(this.patatasIndex, {idx1}, {idx2});\n"
+        + branch +
         "            }\n"
         f"            {m.group(0)}\n"
         "            // PatatasLeaf end")
@@ -394,9 +478,16 @@ def edit_holder(src: str) -> str:
     # 3. Skip neighbour-table retention when FastMap will be wired by
     #    StateDefinition (that skip is the RAM saving). Singleton and
     #    flag-off keep vanilla behaviour exactly.
-    span = method_span(src, "initializeNeighbors")
+    span = next(
+        (s for s in (method_span(src, "initializeNeighbors"),
+                     method_span(src, "initializeNeighbours")) if s),
+        None)
     if not span:
-        raise Drift("initializeNeighbors method not found")
+        # No init method in this shape: neighbours were populated
+        # before create*States returned (or are retained); the
+        # setter's patatasClearNeighbors() still drops retention
+        # flag-ON, and the branch never reads the map flag-ON.
+        return src
     brace = span[0]
     inject = """
         // PatatasLeaf - Ferrite FastMap: skip neighbour table retention
@@ -663,14 +754,16 @@ def dump_context(holder, definition, leaf):
              "Use this to fix scripts/apply-ferrite-nms.py anchors or to",
              "hand-write 0315-Ferrite-FastMap.patch. See FERRITE-NMS-CI.md.", ""]
     for path, methods in [
-            (holder, ["setValueInternal", "initializeNeighbors"]),
+            (holder, ["setValueInternal", "initializeNeighbors",
+                      "initializeNeighbours"]),
             (definition, ["createMultiPropertyStates",
                           "createSinglePropertyStates"])]:
         lines.append(f"===== {path} =====")
         if path and path.is_file():
             src = path.read_text()
             for line in src.splitlines():
-                if re.search(r"owner;|propertyKeys|neighbors|isSingletonState", line):
+                if re.search(r"owner;|propertyKeys|neighbors|neighbours|values;|"
+                    r"isSingletonState", line):
                     lines.append(line)
             for name in methods:
                 span = method_span(src, name)

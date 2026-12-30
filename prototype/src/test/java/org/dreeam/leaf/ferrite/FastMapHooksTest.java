@@ -162,6 +162,34 @@ public final class FastMapHooksTest {
             System.clearProperty("patatas.ferrite-fastmap");
             FastMapHooks.resetEngagementForTests();
         }
+        // config/construction mismatch: config loads after registry
+        // bootstrap, so the flag alone neither engages nor rolls
+        // back; both disagreements must warn, agreement stays silent.
+        FastMapHooks.resetEngagementForTests();
+        if (FastMapHooks.configMismatchWarning(false) != null)
+            throw new AssertionError("off + none engaged must be silent");
+        String notEngaged = FastMapHooks.configMismatchWarning(true);
+        if (notEngaged == null
+                || !notEngaged.contains("-Dpatatas.ferrite-fastmap=true")
+                || !notEngaged.contains("vanilla neighbours stay"))
+            throw new AssertionError("config on, none engaged must warn");
+        try {
+            System.setProperty("patatas.ferrite-fastmap", "true");
+            FastMapHooks.initialize(
+                List.of(new FakeState(0), new FakeState(1)), new int[]{2},
+                (s, p) -> s.coords[p],
+                (s, map, index) -> { s.map = map; s.index = index; });
+        } finally {
+            System.clearProperty("patatas.ferrite-fastmap");
+        }
+        if (FastMapHooks.configMismatchWarning(true) != null)
+            throw new AssertionError("on + engaged must be silent");
+        String notRolledBack = FastMapHooks.configMismatchWarning(false);
+        if (notRolledBack == null
+                || !notRolledBack.contains("does not roll it back")
+                || !notRolledBack.contains("1 block/fluid"))
+            throw new AssertionError("config off, engaged must warn");
+        FastMapHooks.resetEngagementForTests();
         System.out.println("FastMapHooksTest OK");
     }
 }

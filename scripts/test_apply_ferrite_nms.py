@@ -498,6 +498,37 @@ def main():
         r = run(root)  # restored sources still idempotent
         assert r.returncode == 0 and "already applied" in r.stdout
 
+    # Decompiler-shape drift (CI #67, all 9 MC versions): return
+    # expressions wrapped across lines / via a variable must still
+    # hook (last return per method, expr preserved), and re-apply
+    # must verify idempotent with the non-canonical expr.
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        state = root / STATE
+        state.mkdir(parents=True)
+        (state / "StateHolder.java").write_text(HOLDER)
+        wrapped = DEFINITION.replace(
+            "return ImmutableList.copyOf(states.values());",
+            "return ImmutableList.copyOf(\n"
+            "            states.values());").replace(
+            "return builder.build();",
+            "Object built = builder.build();\n"
+            "        return built;")
+        assert wrapped != DEFINITION
+        definition = state / "StateDefinition.java"
+        definition.write_text(wrapped)
+        r = run(root)
+        assert r.returncode == 0, \
+            f"wrapped-return shape must hook: {r.stderr}"
+        out = definition.read_text()
+        assert out.count("patatasInitFastMap(patatasStates);") == 2
+        assert "var patatasStates = ImmutableList.copyOf( " \
+            "states.values());" in out, out
+        assert "var patatasStates = built;" in out, out
+        r = run(root)
+        assert r.returncode == 0 and "already applied" in r.stdout, \
+            r.stdout + r.stderr
+
     print("OK: apply/idempotent/check/partial-holder/partial-definition/"
           "partial-setter/nullcheck/clear/index-decl/both-in-multi/"
           "gate-negation/return-strip/fallback/skip-return/sizes/"

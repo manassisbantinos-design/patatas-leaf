@@ -395,22 +395,71 @@ HELPER = """
 """
 
 
+EMPTY_EXPRS = {"null", "ImmutableList.of()", "List.of()",
+               "Collections.emptyList()", "Collections.emptySet()",
+               "new ArrayList<>()", "new ArrayList()"}
+
+
+def verify_creation_path(src, method):
+    """Scoped check of one creation path's temp/init/return order.
+
+    The temp's exact vanilla expression varies by MC version /
+    decompiler formatting (CI #67: all 9 versions drifted from the
+    assumed `ImmutableList.copyOf(states.values())` shape), so the
+    expression itself is not pinned; what is pinned is that it is
+    not an empty/null literal, init runs on it, and it is what the
+    method returns, in that order, inside this method.
+    """
+    code = strip_noncode(src)
+    span = method_span(code, method)
+    if not span:
+        raise Drift(f"StateDefinition: marker present but {method} "
+                    "not found; restore generated sources "
+                    "(applyAllPatches) and rerun")
+    body = code[span[0]:span[1]]
+    m = re.search(r"var patatasStates = ([^;]+);", body)
+    expr = " ".join(m.group(1).split()) if m else ""
+    init_at = body.find("patatasInitFastMap(patatasStates);")
+    ret_at = body.find("return patatasStates;")
+    if (not m or expr in EMPTY_EXPRS or init_at < m.end()
+            or ret_at < init_at):
+        raise Drift(
+            f"StateDefinition.{method}: marker present but hook "
+            f"incomplete, temp expr {expr!r} / init / return order "
+            "broken; restore generated sources (applyAllPatches) "
+            "and rerun")
+
+
 def hook_return(src, method, return_pattern, what):
     """Insert patatasInitFastMap(...) before a return inside `method`.
 
     The return expression is captured and re-emitted via a temp so the
     exact vanilla expression (states.values() copy / builder.build())
-    is preserved whatever its precise shape.
+    is preserved whatever its precise shape. Exact anchor first; if
+    the decompiler formatted it differently (CI #67, all 9 MC
+    versions), fall back to the method's LAST return statement --
+    semantically the finished state collection -- preserving its
+    expression verbatim (whitespace-normalised). An empty/null last
+    return is drift, never hooked.
     """
     span = method_span(src, method)
     if not span:
         raise Drift(f"{method} method not found")
     body = src[span[0]:span[1]]
     m = re.search(return_pattern, body)
-    if not m:
-        raise Drift(f"{what}: return anchor not found in {method}")
-    indent = m.group(1)
-    expr = m.group(2)
+    if m:
+        indent, expr = m.group(1), m.group(2)
+    else:
+        returns = list(re.finditer(
+            r"(?m)^([ \t]*)return[ \t]+([^;{}]+);", body))
+        if not returns:
+            raise Drift(f"{what}: return anchor not found in {method}")
+        m = returns[-1]
+        indent = m.group(1)
+        expr = " ".join(m.group(2).split())
+        if expr in EMPTY_EXPRS:
+            raise Drift(f"{what}: last return in {method} is "
+                        f"{expr!r}, not a state collection")
     replacement = (
         f"{indent}// PatatasLeaf - Ferrite FastMap\n"
         f"{indent}var patatasStates = {expr};\n"
@@ -484,16 +533,9 @@ def edit_definition(src: str) -> str:
         # init still logs 'engaged' before the caller NPEs. Both
         # kept every fragment and the call count, and file-wide
         # 'return patatasStates;' survives in the other path.
-        verify_in_method(src, "createMultiPropertyStates", [
-            "var patatasStates = ImmutableList.copyOf(states.values());",
-            "patatasInitFastMap(patatasStates);",
-            "return patatasStates;",
-        ], "StateDefinition")
-        verify_in_method(src, "createSinglePropertyStates", [
-            "var patatasStates = builder.build();",
-            "patatasInitFastMap(patatasStates);",
-            "return patatasStates;",
-        ], "StateDefinition")
+        # Creation-path order check runs after verify_reachable
+        # below, so an early return before init reports as
+        # unreachable (its root cause), not just order-broken.
         # Helper body scoped: file-wide presence passed with the
         # setter lambda emptied and its assignments moved to a dead
         # method (initialize still logs 'engaged', neighbours stay
@@ -537,6 +579,8 @@ def edit_definition(src: str) -> str:
                                "createSinglePropertyStates",
                                "patatasInitFastMap", "patatasValueIndex"],
                          "StateDefinition")
+        verify_creation_path(src, "createMultiPropertyStates")
+        verify_creation_path(src, "createSinglePropertyStates")
         return src
     # Multi-property: return ImmutableList.copyOf(states.values());
     src = hook_return(

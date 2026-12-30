@@ -243,29 +243,38 @@ def verify_reachable(src: str, methods, what: str) -> None:
                     "and rerun")
 
 
+def _holder_branch(code):
+    """Extract (field, idx1, idx2) from an applied FastMap branch.
+
+    Field/index names vary by MC version (CI #68: 1.21.x drifted
+    from neighbors[propertyIndex][valueIndex]); consistency between
+    branch, vanilla fallback and clear body is what is pinned.
+    """
+    span = method_span(code, "setValueInternal")
+    body = code[span[0]:span[1]] if span else ""
+    m = re.search(
+        r"if \(this\.patatasFastMap != null\) \{\n"
+        r"\s*return this\.patatasFastMap\.neighbour"
+        r"\(this\.patatasIndex, (\w+), (\w+)\);\n"
+        r"\s*\}\n"
+        r"\s*return this\.(\w+)\[\1\]\[\2\];", body)
+    return (m.group(3), m.group(1), m.group(2)) if m else None
+
+
 def edit_holder(src: str) -> str:
     if MARKER in src:
+        code = strip_noncode(src)
+        branch = _holder_branch(code)
+        if not branch:
+            raise Drift(
+                "StateHolder: marker present but hook incomplete, "
+                "FastMap branch/fallback missing or inconsistent in "
+                "setValueInternal; restore generated sources "
+                "(applyAllPatches) and rerun")
+        field = branch[0]
         verify_applied(src, [
             "public org.dreeam.leaf.ferrite.FastMap<S> patatasFastMap;",
             "public int patatasIndex = -1;",
-            "return this.propertyKeys;",
-            # Body, not just the method name: an emptied clear leaves
-            # the neighbour table retained (the RAM this hook saves).
-            "this.neighbors = null;",
-            # Null-check contiguous with its FastMap return and the
-            # vanilla fallback, exact: unconditional FastMap branch
-            # NPEs flag-off / singleton (patatasFastMap null), a
-            # bare neighbour(...) statement discards the result and
-            # falls through to the cleared vanilla table (null)
-            # while 'engaged' still logs, and separate fragments
-            # passed the two returns swapped -- flag-ON returns the
-            # cleared table, flag-OFF dereferences the null FastMap.
-            "if (this.patatasFastMap != null) {\n"
-            "                return this.patatasFastMap.neighbour"
-            "(this.patatasIndex, propertyIndex, valueIndex);\n"
-            "            }\n"
-            "            return this.neighbors[propertyIndex]"
-            "[valueIndex];",
             # Positive gate contiguous with its skip return, exact:
             # '!constructionEnabled()' would skip neighbours flag-OFF
             # (null table + null FastMap), and separate fragments
@@ -277,14 +286,6 @@ def edit_holder(src: str) -> str:
             "                && !this.isSingletonState()) {\n"
             "            return;",
         ], "StateHolder")
-        verify_in_method(src, "setValueInternal", [
-            "if (this.patatasFastMap != null) {\n"
-            "                return this.patatasFastMap.neighbour"
-            "(this.patatasIndex, propertyIndex, valueIndex);\n"
-            "            }\n"
-            "            return this.neighbors[propertyIndex]"
-            "[valueIndex];",
-        ], "StateHolder")
         verify_in_method(src, "initializeNeighbors", [
             "if (org.dreeam.leaf.ferrite.FastMapHooks"
             ".constructionEnabled()\n"
@@ -294,17 +295,41 @@ def edit_holder(src: str) -> str:
         # Accessor bodies scoped: file-wide fragments passed with
         # each body moved to a dead method -- keys=null (NPE
         # flag-ON) or neighbours never cleared (RAM saving lost).
-        verify_in_method(src, "patatasPropertyKeys",
-                         ["return this.propertyKeys;"], "StateHolder")
-        verify_in_method(src, "patatasClearNeighbors",
-                         ["this.neighbors = null;"], "StateHolder")
+        # Keys field name varies by version; clear must null the
+        # same field the fallback reads.
+        for method, pattern in [
+                ("patatasPropertyKeys", r"return this\.\w+;"),
+                ("patatasClearNeighbors",
+                 rf"this\.{field} = null;")]:
+            span = method_span(code, method)
+            body = code[span[0]:span[1]] if span else ""
+            if not re.search(pattern, body):
+                raise Drift(
+                    f"StateHolder.{method}: marker present but hook "
+                    f"incomplete, {pattern!r} not in body; restore "
+                    "generated sources (applyAllPatches) and rerun")
         verify_reachable(src, ["setValueInternal", "initializeNeighbors",
                                "patatasPropertyKeys",
                                "patatasClearNeighbors"], "StateHolder")
         return src
+    # Detect neighbour table field + index variables from the
+    # vanilla return inside setValueInternal (names vary by MC
+    # version). Identifier indices only: re-evaluating a complex
+    # index expression in the FastMap branch could side-effect.
+    span = method_span(src, "setValueInternal")
+    if not span:
+        raise Drift("setValueInternal method not found")
+    body = src[span[0]:span[1]]
+    hits = list(re.finditer(
+        r"return this\.(\w+)\[(\w+)\]\[(\w+)\];", body))
+    if len(hits) != 1:
+        raise Drift(
+            "setValueInternal neighbours return: expected exactly "
+            f"one return this.<field>[<i>][<j>];, found {len(hits)}")
+    field, idx1, idx2 = hits[0].groups()
+    km = re.search(r"Property<\?>\[\]\s+(\w+)\s*;", src)
+    keys_field = km.group(1) if km else "propertyKeys"
     # 1. Fields + package-private accessors after the owner field.
-    #    propertyKeys is private (FerriteCore needs an @Accessor mixin),
-    #    so StateDefinition (same package) uses patatasPropertyKeys().
     src = sub_once(
         src, r"(?m)^(\s*protected final O owner;\n)",
         r"""\1
@@ -314,24 +339,32 @@ def edit_holder(src: str) -> str:
     public int patatasIndex = -1;
 
     net.minecraft.world.level.block.state.properties.Property<?>[] patatasPropertyKeys() {
-        return this.propertyKeys;
+        return this.KEYS_FIELD;
     }
 
     void patatasClearNeighbors() {
-        this.neighbors = null;
+        this.NEIGHBOUR_FIELD = null;
     }
     // PatatasLeaf end
-""", "StateHolder owner field")
+""".replace("KEYS_FIELD", keys_field)
+   .replace("NEIGHBOUR_FIELD", field),
+        "StateHolder owner field")
     # 2. Neighbour lookup: FastMap when wired, vanilla otherwise.
-    src = sub_once(
-        src, r"return this\.neighbors\[propertyIndex\]\[valueIndex\];",
-        """// PatatasLeaf - Ferrite FastMap
-            if (this.patatasFastMap != null) {
-                return this.patatasFastMap.neighbour(this.patatasIndex, propertyIndex, valueIndex);
-            }
-            return this.neighbors[propertyIndex][valueIndex];
-            // PatatasLeaf end""",
-        "setValueInternal neighbours return")
+    # Re-find span: accessor insertion shifted offsets, and the
+    # clear body now also contains this.<field> (not a return).
+    span = method_span(src, "setValueInternal")
+    body = src[span[0]:span[1]]
+    m = re.search(r"return this\.\w+\[\w+\]\[\w+\];", body)
+    replacement = (
+        "// PatatasLeaf - Ferrite FastMap\n"
+        "            if (this.patatasFastMap != null) {\n"
+        f"                return this.patatasFastMap.neighbour"
+        f"(this.patatasIndex, {idx1}, {idx2});\n"
+        "            }\n"
+        f"            {m.group(0)}\n"
+        "            // PatatasLeaf end")
+    body = body[:m.start()] + replacement + body[m.end():]
+    src = src[:span[0]] + body + src[span[1]:]
     # 3. Skip neighbour-table retention when FastMap will be wired by
     #    StateDefinition (that skip is the RAM saving). Singleton and
     #    flag-off keep vanilla behaviour exactly.
@@ -347,7 +380,6 @@ def edit_holder(src: str) -> str:
         }
         // PatatasLeaf end"""
     return src[:brace + 1] + inject + src[brace + 1:]
-
 
 HELPER = """
     // PatatasLeaf - Ferrite FastMap

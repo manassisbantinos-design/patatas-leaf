@@ -529,6 +529,39 @@ def main():
         assert r.returncode == 0 and "already applied" in r.stdout, \
             r.stdout + r.stderr
 
+    # Holder shape drift (CI #68, 1.21.x): neighbour field/index
+    # names differ; detection must wire branch+clear with the
+    # detected names and verify idempotent.
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        state = root / STATE
+        state.mkdir(parents=True)
+        holder = state / "StateHolder.java"
+        variant = HOLDER.replace(
+            "    protected final O owner;",
+            "    protected final O owner;\n"
+            "    private final Property<?>[] keys;").replace(
+            "private S[][] neighbors;",
+            "private S[][] neighbours;").replace(
+            "return this.neighbors[propertyIndex][valueIndex];",
+            "return this.neighbours[i][j];").replace(
+            "this.neighbors = neighbors;",
+            "this.neighbours = neighbors;")
+        assert variant != HOLDER
+        holder.write_text(variant)
+        (state / "StateDefinition.java").write_text(DEFINITION)
+        r = run(root)
+        assert r.returncode == 0, \
+            f"holder variant must hook: {r.stderr}"
+        out = holder.read_text()
+        assert "neighbour(this.patatasIndex, i, j)" in out, out
+        assert "return this.neighbours[i][j];" in out, out
+        assert "this.neighbours = null;" in out, out
+        assert "return this.keys;" in out, out
+        r = run(root)
+        assert r.returncode == 0 and "already applied" in r.stdout, \
+            r.stdout + r.stderr
+
     print("OK: apply/idempotent/check/partial-holder/partial-definition/"
           "partial-setter/nullcheck/clear/index-decl/both-in-multi/"
           "gate-negation/return-strip/fallback/skip-return/sizes/"

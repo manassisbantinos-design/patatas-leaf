@@ -41,18 +41,35 @@ def marker(edit_id):
     return f"{MARKER}:{edit_id}"
 
 
+KEEP = ("org.dreeam.leaf.alltheleaks.LeakGuardWiring.keepPooled"
+        "(pool.size(), Runtime.getRuntime().maxMemory() / 1048576L, 64L)")
+
 EDITS = [
     {
+        # NodeEvaluatorCache shape per Leaf branch (verified raw
+        # upstream 2026-12-30): 26.1.2 NODE_EVALUATORS+feature,
+        # 1.21.11 nodeEvaluators+feature, 26.2/26.3 pool local var,
+        # 1.21.4-1.21.8 getQueueForFeatures Queue. Exactly one
+        # variant must match; zero/two = drift, never guess.
         "id": "alltheleaks-pool",
         "file": "org/dreeam/leaf/async/path/NodeEvaluatorCache.java",
-        "anchor": "        NODE_EVALUATORS.computeIfAbsent(feature, key -> new ArrayDeque<>()).offer(nodeEvaluator);",
-        "replace": (
-            "        java.util.ArrayDeque<NodeEvaluator> pool = NODE_EVALUATORS.computeIfAbsent(feature, key -> new ArrayDeque<>()); // " + marker("alltheleaks-pool") + "\n"
-            "        if (org.dreeam.leaf.alltheleaks.LeakGuardWiring.keepPooled(pool.size(), Runtime.getRuntime().maxMemory() / 1048576L, 64L)) pool.offer(nodeEvaluator);"
-        ),
+        "variants": [
+            ("        NODE_EVALUATORS.computeIfAbsent(feature, key -> new ArrayDeque<>()).offer(nodeEvaluator);",
+             "        java.util.ArrayDeque<NodeEvaluator> pool = NODE_EVALUATORS.computeIfAbsent(feature, key -> new ArrayDeque<>()); // " + marker("alltheleaks-pool") + "\n"
+             f"        if ({KEEP}) pool.offer(nodeEvaluator);"),
+            ("        nodeEvaluators.computeIfAbsent(feature, key -> new ArrayDeque<>()).offer(nodeEvaluator);",
+             "        java.util.ArrayDeque<NodeEvaluator> pool = nodeEvaluators.computeIfAbsent(feature, key -> new ArrayDeque<>()); // " + marker("alltheleaks-pool") + "\n"
+             f"        if ({KEEP}) pool.offer(nodeEvaluator);"),
+            ("        pool.offer(nodeEvaluator);",
+             f"        if ({KEEP}) pool.offer(nodeEvaluator); // " + marker("alltheleaks-pool")),
+            ("        getQueueForFeatures(nodeEvaluatorFeatures).offer(nodeEvaluator);",
+             "        java.util.Queue<NodeEvaluator> pool = getQueueForFeatures(nodeEvaluatorFeatures); // " + marker("alltheleaks-pool") + "\n"
+             f"        if ({KEEP}) pool.offer(nodeEvaluator);"),
+        ],
     },
     {
         "id": "threadtweak-pool",
+        "optional": True,  # no ExecutorFactory pre-1.21.11
         "file": "org/dreeam/leaf/async/ExecutorFactory.java",
         "anchor": "        return new ThreadPoolExecutor(Math.max(4, Runtime.getRuntime().availableProcessors() / 2), Integer.MAX_VALUE,",
         "replace": (
@@ -63,6 +80,7 @@ EDITS = [
     },
     {
         "id": "threadtweak-priority",
+        "optional": True,  # no ExecutorFactory pre-1.21.11
         "file": "org/dreeam/leaf/async/ExecutorFactory.java",
         "anchor": "                    ret.setPriority(Thread.NORM_PRIORITY - 1);",
         # Gate aligned with patches/0007: priority drop requires BOTH
@@ -86,6 +104,7 @@ EDITS = [
         # by the previous 3-edit version. Default-off: stock values
         # logged, pool/priority untouched.
         "id": "threadtweak-effective-log",
+        "optional": True,  # no ExecutorFactory pre-1.21.11
         "file": "org/dreeam/leaf/async/ExecutorFactory.java",
         # Anchor spans the next line too: the signature alone survives
         # in the replacement, which would break idempotent skip
@@ -130,6 +149,10 @@ def main(argv):
     for edit in EDITS:
         path = find(leaf, edit["file"])
         if path is None:
+            if edit.get("optional"):
+                print(f"core-wiring skip {edit['id']}: "
+                      f"{edit['file']} absent on this Leaf branch")
+                continue
             return dump(leaf, f"missing {edit['file']}", check)
         if path in planned:
             src = planned[path]
@@ -140,19 +163,22 @@ def main(argv):
                 src = path.read_text(encoding="utf-8")
             except UnicodeDecodeError as exc:
                 return dump(leaf, f"not valid UTF-8: {path}: {exc}", check)
+        variants = edit.get("variants") or [(edit["anchor"],
+                                             edit["replace"])]
         marks = src.count(marker(edit["id"]))
-        anchors = src.count(edit["anchor"])
+        hits = [(a, r) for a, r in variants if src.count(a) == 1]
+        anchors = sum(src.count(a) for a, _ in variants)
         if marks == 1 and anchors == 0:
             planned[path] = src  # this edit already applied; skip it only
             continue
-        if marks != 0 or anchors != 1:
+        if marks != 0 or len(hits) != 1:
             # Covers partial wiring (sibling edit applied, this anchor
             # drifted), duplicate markers, and old per-file-marker
             # trees: never silently skip.
             return dump(leaf, f"edit {edit['id']}: marker count {marks}, "
                               f"anchor count {anchors} in {path}: "
-                              f"{edit['anchor'][:60]}", check)
-        planned[path] = src.replace(edit["anchor"], edit["replace"])
+                              f"{variants[0][0][:60]}", check)
+        planned[path] = src.replace(hits[0][0], hits[0][1])
         changed.add(path)
     if check:
         print("core-wiring anchors OK (check only)")

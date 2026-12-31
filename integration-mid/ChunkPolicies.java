@@ -1,16 +1,17 @@
 package org.dreeam.leaf.config.modules.opt;
 
-import org.bukkit.configuration.file.YamlConfiguration;
 import org.dreeam.leaf.config.ConfigCategory;
 import org.dreeam.leaf.config.ConfigModule;
-import org.dreeam.leaf.config.annotations.ConfigInfo;
 
 // Patatas Leaf: chunk policy config (mid config API, Leaf 26.2:
-// ConfigModule + @ConfigInfo(category,name) + onLoaded(YamlConfiguration);
+// abstract ConfigModule + basePath() + globalConfig.getBoolean/getInt;
 // integration-new/ is 26.3 annotations, integration/ old ConfigModules <=26.1.2). Default off =
 // stock Leaf. Master AND per-policy switch both on = active (fail-closed). NOT WIRED into engine yet: flags are a no-op until callers land + phone A/B.
-@ConfigInfo(category = ConfigCategory.OPTIMIZATIONS, name = "chunk")
 public class ChunkPolicies extends ConfigModule {
+
+    public String basePath() {
+        return ConfigCategory.PERF.basePath() + ".chunk";
+    }
 
     public static boolean enabled = false;
 
@@ -42,14 +43,14 @@ public class ChunkPolicies extends ConfigModule {
 
 
     @Override
-    public void onLoaded(YamlConfiguration config) {
-        enabled = getBoolean(config, "enabled", enabled,
+    public void onLoaded() {
+        enabled = globalConfig.getBoolean(basePath() + ".enabled", enabled,
             "Chunk policies (Patatas Leaf). Default off = stock. Master enabled AND the per-policy switch must both be on. NOT wired into the engine yet (caller seam ChunkPolicyCaller exists, no anchor): flags are currently a no-op until callers land and pass phone A/B. Benchmark before enabling.");
-        simulationGovernor = getBoolean(config, "simulation-governor.enabled", simulationGovernor);
-        sendThrottle = getBoolean(config, "send-throttle.enabled", sendThrottle);
-        sendThrottleCap = getInt(config, "send-throttle.cap", sendThrottleCap);
-        autosaveStagger = getBoolean(config, "autosave-stagger.enabled", autosaveStagger);
-        thermalShed = getBoolean(config, "thermal-shed.enabled", thermalShed);
+        simulationGovernor = globalConfig.getBoolean(basePath() + ".simulation-governor.enabled", simulationGovernor);
+        sendThrottle = globalConfig.getBoolean(basePath() + ".send-throttle.enabled", sendThrottle);
+        sendThrottleCap = globalConfig.getInt(basePath() + ".send-throttle.cap", sendThrottleCap);
+        autosaveStagger = globalConfig.getBoolean(basePath() + ".autosave-stagger.enabled", autosaveStagger);
+        thermalShed = globalConfig.getBoolean(basePath() + ".thermal-shed.enabled", thermalShed);
         // Numeric guard: negative/huge cap -> 0 = policy default.
         if (sendThrottleCap < 0 || sendThrottleCap > 10000)
             sendThrottleCap = 0;

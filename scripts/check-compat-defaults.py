@@ -266,14 +266,7 @@ for area in ("prototype", "integration", "integration-new",
         if p.is_file() and p.suffix in (".java", ".patch", ".py", ".sh", ".txt"):
             if p.name == Path(__file__).name:
                 continue
-            text = p.read_text(errors="ignore")
-            if area == "integration-mid":
-                # Leaf 26.2 ConfigModule.onLoaded(YamlConfiguration)
-                # signature forces this one type; it is Leaf's config
-                # plumbing, not plugin API surface. Nothing else allowed.
-                text = text.replace(
-                    "org.bukkit.configuration.file.YamlConfiguration", "")
-            if api.search(text):
+            if api.search(p.read_text(errors="ignore")):
                 fail.append(f"{p.relative_to(ROOT)}: Bukkit/Paper API reference")
 
 for patch in sorted((ROOT / "patches").glob("*.patch")):

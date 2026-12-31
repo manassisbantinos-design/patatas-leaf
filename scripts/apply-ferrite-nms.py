@@ -620,6 +620,21 @@ def hook_return(src, method, return_pattern, what):
     return src[:span[0]] + body + src[span[1]:]
 
 
+def _states_field(src):
+    """Field holding the finished state list, or None.
+
+    1.21.x StateDefinition builds states in its constructor (no
+    createMulti/SinglePropertyStates, CI #72 all six legs), so the
+    hook is constructor-tail on this field."""
+    m = re.search(
+        r"(?:ImmutableList|List|Collection)<S>\s+(\w+)\s*(?:=|;)", src)
+    return m.group(1) if m else None
+
+
+def _constructor_span(src):
+    return method_span(src, "StateDefinition")
+
+
 def edit_definition(src: str) -> str:
     if MARKER in src:
         verify_applied(src, [
@@ -664,16 +679,37 @@ def edit_definition(src: str) -> str:
         # path still logs 'engaged'. A file-wide count==2 passed
         # with both calls duplicated in the multi-property path.
         code = strip_noncode(src)
-        for method in ("createMultiPropertyStates",
-                       "createSinglePropertyStates"):
+        create_methods = [m for m in ("createMultiPropertyStates",
+                                      "createSinglePropertyStates")
+                          if method_span(code, m)]
+        if len(create_methods) == 1:
+            raise Drift(
+                "StateDefinition: marker present but only one of "
+                "createMulti/SinglePropertyStates exists; restore "
+                "generated sources (applyAllPatches) and rerun")
+        for method in create_methods:
             span = method_span(code, method)
-            calls = (code[span[0]:span[1]].count(
-                "patatasInitFastMap(patatasStates);") if span else 0)
+            calls = code[span[0]:span[1]].count(
+                "patatasInitFastMap(patatasStates);")
             if calls != 1:
                 raise Drift(
                     f"StateDefinition: marker present but expected 1 "
                     f"patatasInitFastMap(patatasStates); call inside "
                     f"{method}, found {calls}; restore generated "
+                    "sources (applyAllPatches) and rerun")
+        if not create_methods:
+            # Constructor-tail shape (1.21.x): exactly one init call
+            # on the states field inside the constructor.
+            field = _states_field(code)
+            span = _constructor_span(code)
+            calls = (code[span[0]:span[1]].count(
+                f"patatasInitFastMap(this.{field});")
+                if span and field else 0)
+            if calls != 1:
+                raise Drift(
+                    "StateDefinition: marker present but expected 1 "
+                    f"patatasInitFastMap(this.{field}); call inside "
+                    f"constructor, found {calls}; restore generated "
                     "sources (applyAllPatches) and rerun")
         # The temp must hold the exact vanilla collection and be
         # what the method returns, scoped per creation path: an
@@ -724,13 +760,34 @@ def edit_definition(src: str) -> str:
                 "but hook incomplete, construction gate does not "
                 "precede FastMapHooks.initialize; restore generated "
                 "sources (applyAllPatches) and rerun")
-        verify_reachable(src, ["createMultiPropertyStates",
-                               "createSinglePropertyStates",
-                               "patatasInitFastMap", "patatasValueIndex"],
-                         "StateDefinition")
-        verify_creation_path(src, "createMultiPropertyStates")
-        verify_creation_path(src, "createSinglePropertyStates")
+        verify_reachable(
+            src, create_methods
+            + (["StateDefinition"] if not create_methods else [])
+            + ["patatasInitFastMap", "patatasValueIndex"],
+            "StateDefinition")
+        for method in create_methods:
+            verify_creation_path(src, method)
         return src
+    if not method_span(src, "createMultiPropertyStates") \
+            and not method_span(src, "createSinglePropertyStates"):
+        # 1.21.x: states built in constructor, no create* methods
+        # (CI #72). Hook constructor tail on the states field;
+        # neighbours already populated by then, setter clears them.
+        field = _states_field(src)
+        span = _constructor_span(src)
+        if not field or not span:
+            raise Drift(
+                "StateDefinition: no create*States methods and no "
+                f"constructor/states-field anchor (field={field}, "
+                f"constructor={'found' if span else 'missing'})")
+        inject = ("\n        // PatatasLeaf - Ferrite FastMap\n"
+                  f"        patatasInitFastMap(this.{field});\n"
+                  "        // PatatasLeaf end\n    ")
+        src = src[:span[1] - 1] + inject + src[span[1] - 1:]
+        idx = src.rstrip().rfind("}")
+        if idx < 0:
+            raise Drift("StateDefinition closing brace not found")
+        return src[:idx] + HELPER + src[idx:]
     # Multi-property: return ImmutableList.copyOf(states.values());
     src = hook_return(
         src, "createMultiPropertyStates",
@@ -757,7 +814,8 @@ def dump_context(holder, definition, leaf):
             (holder, ["setValueInternal", "initializeNeighbors",
                       "initializeNeighbours"]),
             (definition, ["createMultiPropertyStates",
-                          "createSinglePropertyStates"])]:
+                          "createSinglePropertyStates",
+                          "StateDefinition"])]:
         lines.append(f"===== {path} =====")
         if path and path.is_file():
             src = path.read_text()

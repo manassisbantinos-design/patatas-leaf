@@ -642,6 +642,40 @@ public class StateHolder<O, S extends StateHolder<O, S>> {
         assert r.returncode == 2, \
             f"stripped map branch must fail loud: {r.stdout}"
 
+    # CI #72 shape (1.21.x definition): no create*States methods,
+    # states built in constructor. Hook must land at constructor
+    # tail on the states field, idempotent, stripped call fails.
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        state = root / STATE
+        state.mkdir(parents=True)
+        (state / "StateHolder.java").write_text(HOLDER)
+        definition = state / "StateDefinition.java"
+        definition.write_text("""package net.minecraft.world.level.block.state;
+public class StateDefinition<O, S extends StateHolder<O, S>> {
+    private final O owner;
+    private final ImmutableList<S> states;
+    public StateDefinition(O owner, Object factory) {
+        this.owner = owner;
+        this.states = ImmutableList.copyOf(factory);
+    }
+    public ImmutableList<S> getPossibleStates() { return this.states; }
+}
+""")
+        r = run(root)
+        assert r.returncode == 0, f"ctor variant must hook: {r.stderr}"
+        out = definition.read_text()
+        assert "patatasInitFastMap(this.states);" in out, out
+        assert out.count("patatasInitFastMap(this.states);") == 1, out
+        r = run(root)
+        assert r.returncode == 0 and "already applied" in r.stdout, \
+            r.stdout + r.stderr
+        definition.write_text(out.replace(
+            "patatasInitFastMap(this.states);", ""))
+        r = run(root)
+        assert r.returncode == 2, \
+            f"stripped ctor call must fail loud: {r.stdout}"
+
     print("OK: apply/idempotent/check/partial-holder/partial-definition/"
           "partial-setter/nullcheck/clear/index-decl/both-in-multi/"
           "gate-negation/return-strip/fallback/skip-return/sizes/"

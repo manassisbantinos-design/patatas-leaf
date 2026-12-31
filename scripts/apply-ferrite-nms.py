@@ -32,6 +32,8 @@ CANDIDATE_ROOTS = [
     "Leaf-Server/src/main/java",
     "leaf-server/src/minecraft/java",
     "leaf-server/src/main/java",
+    "paper-server/src/minecraft/java",
+    "paper-server/src/main/java",
 ]
 
 

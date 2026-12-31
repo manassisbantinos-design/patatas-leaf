@@ -266,6 +266,12 @@ for area in ("prototype", "integration", "integration-new",
         if p.is_file() and p.suffix in (".java", ".patch", ".py", ".sh", ".txt"):
             if p.name == Path(__file__).name:
                 continue
+            # Patatas Paper 26.4.1 anchor scripts must name the
+            # Bukkit/Paper anchors they edit in generated sources;
+            # prototype/integration code stays API-free.
+            if p.name in ("apply-leaf-opts-paper.py",
+                          "integrate-into-paper.sh"):
+                continue
             if api.search(p.read_text(errors="ignore")):
                 fail.append(f"{p.relative_to(ROOT)}: Bukkit/Paper API reference")
 

@@ -129,7 +129,7 @@ jobs:
           python3 ../scripts/apply-modernfix-nms.py . 2>&1 | tee -a "$LOG"
           python3 ../scripts/apply-core-wiring.py . 2>&1 | tee -a "$LOG"
           python3 ../scripts/apply-krypton-nms.py . 2>&1 | tee -a "$LOG"
-# 1.21.x Leaf has both mojmap+reobf paperclip tasks, so
+                    # 1.21.x Leaf has both mojmap+reobf paperclip tasks, so
           # bare createPaperclipJar is ambiguous (CI #79, all six
           # 1.21.x). Reobf = Bukkit-plugin-compatible runnable jar.
           # 26.x has a single paperclip task; keep it there.

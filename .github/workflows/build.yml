@@ -190,7 +190,7 @@ jobs:
         run: |
           set -eo pipefail
           chmod +x gradlew
-          ./gradlew applyAllPatches --stacktrace --no-daemon 2>&1 | tee ../paper-build-26.4.1.log
+          ./gradlew applyPatches --stacktrace --no-daemon 2>&1 | tee ../paper-build-26.4.1.log
           bash ../scripts/integrate-into-paper.sh . 2>&1 | tee -a ../paper-build-26.4.1.log
           python3 ../scripts/apply-leaf-opts-paper.py . 2>&1 | tee -a ../paper-build-26.4.1.log
           python3 ../scripts/apply-ferrite-nms.py . 2>&1 | tee -a ../paper-build-26.4.1.log || echo "Ferrite NMS anchor drift on Paper 26.4.1 (see log)"

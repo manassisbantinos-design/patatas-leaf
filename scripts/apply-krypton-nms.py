@@ -156,7 +156,7 @@ def main(argv):
         # Marker alone is not proof: a partial/interrupted edit must
         # fail loud, not pass as applied. Require both hooks + helper.
         missing = []
-        if src.count(CALL) != 2: missing.append(f"hook calls={src.count(CALL)}/2")
+        if src.count(CALL) not in (1, 2): missing.append(f"hook calls={src.count(CALL)}/1-2")
         if src.count("private void patatasInstallKrypton") != 1: missing.append("helper")
         if "// PatatasLeaf - Krypton end" not in src: missing.append("helper end")
         if "pipeline.addFirst(org.dreeam.leaf.krypton.KryptonFlushHandler.HANDLER_NAME" not in src: missing.append("addFirst")
@@ -194,19 +194,22 @@ def main(argv):
         if guard in src and bump in src and src.index(guard) > src.index(bump):
             missing.append("flow guard order")
         hook_first = re.compile(
-            r"(?m)^[ \t]*public (?:@Nullable ChannelFuture |void )"
-            r"setupOutboundProtocol(?:Async)?\(final ProtocolInfo<\?> protocol\) \{\n"
+            r"(?m)^[ \t]*public (?:@Nullable ChannelFuture |ChannelFuture |void )"
+            r"setupOutboundProtocol(?:Async)?\((?:final )?ProtocolInfo<\?> protocol\) \{\n"
             + re.escape(CALL))
-        if len(hook_first.findall(src)) != 2:
+        if len(hook_first.findall(src)) != src.count(CALL):
             missing.append("hook first-statement placement")
         if missing: return dump(leaf, conn, "partial Krypton edit, missing: " + ", ".join(missing))
         print(f"already applied: {conn}"); return 0
     # Hook both sync + async outbound setup (0214 AlternativeJoin path)
-    pat = re.compile(r"(?m)^([ \t]*)public (?:@Nullable ChannelFuture |void )setupOutboundProtocol(?:Async)?\(final ProtocolInfo<\?> protocol\) \{\n")
+    # 26.x: final param + Async variant (Leaf async join patch).
+    # 1.21.x: vanilla param has no final and may have no Async
+    # variant (CI #73 anchors=0). Accept optional final, 1-2 hits,
+    # but the sync method must always be present.
+    pat = re.compile(r"(?m)^([ \t]*)public (?:@Nullable ChannelFuture |ChannelFuture |void )setupOutboundProtocol(Async)?\((?:final )?ProtocolInfo<\?> protocol\) \{\n")
     hits = list(pat.finditer(src))
-    # Pinned upstream (patch 0214) has BOTH sync + async; one hit
-    # means the async join path silently lost its hook: fail loud.
-    if len(hits) != 2: return dump(leaf, conn, f"expected 2 setupOutboundProtocol anchors, found {len(hits)}")
+    if not (1 <= len(hits) <= 2) or all(m.group(2) for m in hits):
+        return dump(leaf, conn, f"expected 1-2 setupOutboundProtocol anchors incl. sync, found {len(hits)}")
     for m in reversed(hits):
         src = src[:m.end()] + CALL + src[m.end():]
     anchor = "    public void setListenerForServerboundHandshake"

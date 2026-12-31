@@ -119,6 +119,7 @@ HELPER = '''
 
 '''
 CALL = "        patatasInstallKrypton(protocol); // " + MARKER + "\n"
+CALL_RE = re.compile(r"        patatasInstallKrypton\(\w+\); // " + re.escape(MARKER) + "\n")
 
 def find(leaf):
     for r in ROOTS:
@@ -157,7 +158,8 @@ def main(argv):
         # Marker alone is not proof: a partial/interrupted edit must
         # fail loud, not pass as applied. Require both hooks + helper.
         missing = []
-        if src.count(CALL) not in (1, 2): missing.append(f"hook calls={src.count(CALL)}/1-2")
+        calls = len(CALL_RE.findall(src))
+        if calls not in (1, 2): missing.append(f"hook calls={calls}/1-2")
         if src.count("private void patatasInstallKrypton") != 1: missing.append("helper")
         if "// PatatasLeaf - Krypton end" not in src: missing.append("helper end")
         if "pipeline.addFirst(org.dreeam.leaf.krypton.KryptonFlushHandler.HANDLER_NAME" not in src: missing.append("addFirst")
@@ -196,23 +198,24 @@ def main(argv):
             missing.append("flow guard order")
         hook_first = re.compile(
             r"(?m)^[ \t]*public (?:<[^>]+> )?(?:@Nullable ChannelFuture |ChannelFuture |void )"
-            r"setupOutboundProtocol(?:Async)?\((?:final )?ProtocolInfo<[^>]+> protocol\) \{\n"
-            + re.escape(CALL))
-        if len(hook_first.findall(src)) != src.count(CALL):
+            r"setupOutboundProtocol(?:Async)?\((?:final )?ProtocolInfo<[^>]+> (\w+)\) \{\n"
+            + r"        patatasInstallKrypton\(\1\); // " + re.escape(MARKER) + "\n")
+        if len(hook_first.findall(src)) != calls:
             missing.append("hook first-statement placement")
         if missing: return dump(leaf, conn, "partial Krypton edit, missing: " + ", ".join(missing))
         print(f"already applied: {conn}"); return 0
     # Hook both sync + async outbound setup (0214 AlternativeJoin path)
     # 26.x: final param + Async variant (Leaf async join patch).
     # 1.21.x: vanilla param has no final and may have no Async
-    # variant (CI #73 anchors=0). Accept optional final, 1-2 hits,
+    # variant (CI #73 anchors=0); param name is protocolInfo there
+    # vs protocol on 26.x (CI #78). Accept optional final, 1-2 hits,
     # but the sync method must always be present.
-    pat = re.compile(r"(?m)^([ \t]*)public (?:<[^>]+> )?(?:@Nullable ChannelFuture |ChannelFuture |void )setupOutboundProtocol(Async)?\((?:final )?ProtocolInfo<[^>]+> protocol\) \{\n")
+    pat = re.compile(r"(?m)^([ \t]*)public (?:<[^>]+> )?(?:@Nullable ChannelFuture |ChannelFuture |void )setupOutboundProtocol(Async)?\((?:final )?ProtocolInfo<[^>]+> (\w+)\) \{\n")
     hits = list(pat.finditer(src))
     if not (1 <= len(hits) <= 2) or all(m.group(2) for m in hits):
         return dump(leaf, conn, f"expected 1-2 setupOutboundProtocol anchors incl. sync, found {len(hits)}")
     for m in reversed(hits):
-        src = src[:m.end()] + CALL + src[m.end():]
+        src = src[:m.end()] + f"        patatasInstallKrypton({m.group(3)}); // {MARKER}\n" + src[m.end():]
     anchor = "    public void setListenerForServerboundHandshake"
     if anchor not in src: return dump(leaf, conn, "no setListenerForServerboundHandshake anchor")
     src = src.replace(anchor, HELPER + anchor, 1)

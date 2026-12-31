@@ -129,7 +129,15 @@ jobs:
           python3 ../scripts/apply-modernfix-nms.py . 2>&1 | tee -a "$LOG"
           python3 ../scripts/apply-core-wiring.py . 2>&1 | tee -a "$LOG"
           python3 ../scripts/apply-krypton-nms.py . 2>&1 | tee -a "$LOG"
-          run_gradle createPaperclipJar createPaperclipJar
+# 1.21.x Leaf has both mojmap+reobf paperclip tasks, so
+          # bare createPaperclipJar is ambiguous (CI #79, all six
+          # 1.21.x). Reobf = Bukkit-plugin-compatible runnable jar.
+          # 26.x has a single paperclip task; keep it there.
+          case "${{ matrix.mc }}" in
+            1.21.*) PAPERCLIP_TASK=createReobfPaperclipJar ;;
+            *) PAPERCLIP_TASK=createPaperclipJar ;;
+          esac
+          run_gradle "$PAPERCLIP_TASK" "$PAPERCLIP_TASK"
           ls -lh leaf-server/build/libs/*.jar
       - name: Verify jar exists (no false green)
         if: always()

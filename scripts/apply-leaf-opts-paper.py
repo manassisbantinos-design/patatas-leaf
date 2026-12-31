@@ -19,9 +19,7 @@ EDITS = [
  ("0297 Avoid registry lookup random tick", "net/minecraft/world/level/block/SpreadingSnowyBlock.java",
   "Registry<Block> blocks = level.registryAccess().lookupOrThrow(Registries.BLOCK);",
   "Registry<Block> blocks = net.minecraft.core.registries.BuiltInRegistries.BLOCK; // Leaf - avoid registry access lookup (ported)"),
- ("0298 Skip GenericGameEvent no listeners", "net/minecraft/world/level/gameevent/GameEventDispatcher.java",
-  "        // CraftBukkit start\n        org.bukkit.event.world.GenericGameEvent apiEvent",
-  "        if (org.bukkit.event.world.GenericGameEvent.getHandlerList().getRegisteredListeners().length != 0) { // Leaf - skip if no listeners (ported)\n        // CraftBukkit start\n        org.bukkit.event.world.GenericGameEvent apiEvent"),
+ # 0298 REMOVED 2026-12-31: brace imbalance broke Paper compile CI #77.
  ("0250 Only update frozen ticks if changed", "net/minecraft/world/entity/LivingEntity.java",
   "                this.setTicksFrozen(Math.max(0, this.getTicksFrozen() - 2));",
   "                int pf = this.getTicksFrozen(); int nf = Math.max(0, pf - 2); if (pf != nf) this.setTicksFrozen(nf); // Leaf - only update frozen ticks if changed (ported)"),
@@ -29,12 +27,7 @@ EDITS = [
   "                if (entity.isMergable()) {",
   "                if (this.isRemoved() || this.getItem().getCount() >= this.getItem().getMaxStackSize()) break; // Leaf - skip merge full stacks (ported partial)\n                if (entity.isMergable()) {"),
 ]
-# 0298 needs closing brace after CraftBukkit end in same file
-CLOSERS = [
- ("0298 closer", "net/minecraft/world/level/gameevent/GameEventDispatcher.java",
-  "        radius = apiEvent.getRadius();\n        // CraftBukkit end",
-  "        radius = apiEvent.getRadius();\n        // CraftBukkit end\n        } // Leaf - skip if no listeners (ported)"),
-]
+CLOSERS = []
 
 def find_root(paper):
     for root in ("paper-server/src/minecraft/java", "paper-server/src/main/java"):

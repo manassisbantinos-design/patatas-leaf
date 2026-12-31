@@ -138,6 +138,7 @@ def dump(leaf, conn, why):
             if "setupOutboundProtocol" in l or "setListenerForServerboundHandshake" in l:
                 lines.append(f"--- line {i+1} ---")
                 lines += [f"{j+1}: {src[j]}" for j in range(max(0,i-3), min(len(src),i+8))]
+    print("\n".join(lines), file=sys.stderr)
     try:
         out.write_text("\n".join(lines)+"\n")
     except OSError as e:  # e.g. leaf dir itself missing: still fail loud, exit 2
@@ -194,8 +195,8 @@ def main(argv):
         if guard in src and bump in src and src.index(guard) > src.index(bump):
             missing.append("flow guard order")
         hook_first = re.compile(
-            r"(?m)^[ \t]*public (?:@Nullable ChannelFuture |ChannelFuture |void )"
-            r"setupOutboundProtocol(?:Async)?\((?:final )?ProtocolInfo<\?> protocol\) \{\n"
+            r"(?m)^[ \t]*public (?:<[^>]+> )?(?:@Nullable ChannelFuture |ChannelFuture |void )"
+            r"setupOutboundProtocol(?:Async)?\((?:final )?ProtocolInfo<[^>]+> protocol\) \{\n"
             + re.escape(CALL))
         if len(hook_first.findall(src)) != src.count(CALL):
             missing.append("hook first-statement placement")
@@ -206,7 +207,7 @@ def main(argv):
     # 1.21.x: vanilla param has no final and may have no Async
     # variant (CI #73 anchors=0). Accept optional final, 1-2 hits,
     # but the sync method must always be present.
-    pat = re.compile(r"(?m)^([ \t]*)public (?:@Nullable ChannelFuture |ChannelFuture |void )setupOutboundProtocol(Async)?\((?:final )?ProtocolInfo<\?> protocol\) \{\n")
+    pat = re.compile(r"(?m)^([ \t]*)public (?:<[^>]+> )?(?:@Nullable ChannelFuture |ChannelFuture |void )setupOutboundProtocol(Async)?\((?:final )?ProtocolInfo<[^>]+> protocol\) \{\n")
     hits = list(pat.finditer(src))
     if not (1 <= len(hits) <= 2) or all(m.group(2) for m in hits):
         return dump(leaf, conn, f"expected 1-2 setupOutboundProtocol anchors incl. sync, found {len(hits)}")

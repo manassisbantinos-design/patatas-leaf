@@ -134,7 +134,7 @@ jobs:
           # 1.21.x). Reobf = Bukkit-plugin-compatible runnable jar.
           # 26.x has a single paperclip task; keep it there.
           case "${{ matrix.mc }}" in
-            1.21.*) PAPERCLIP_TASK=createReobfPaperclipJar ;;
+            1.21.*) PAPERCLIP_TASK=createMojmapPaperclipJar ;;
             *) PAPERCLIP_TASK=createPaperclipJar ;;
           esac
           run_gradle "$PAPERCLIP_TASK" "$PAPERCLIP_TASK"
